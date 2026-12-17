@@ -1,5 +1,14 @@
 # GTA6 Custom Radio
 
+> **CN 版（本 fork）**：基于 [kunaiss/GTA-6-Custom-Radio-Station](https://github.com/kunaiss/GTA-6-Custom-Radio-Station) 的定制版，本仓库 [owofile/GTA-6-Custom-Radio-Station](https://github.com/owofile/GTA-6-Custom-Radio-Station)（分支 `cn-radio`）。
+>
+> 特点：
+> - **电台源**：bilibili + 网易云音乐（替代上游的 Spotify / Apple Music / TIDAL / Plex），用 yt-dlp 下载。
+> - **默认电台名**：`bilibili`（设置里可改回 `Custom`）。
+> - **切歌弹窗**：右上角弹出当前歌的封面 + 中文歌名 + 上传者，几秒后淡出。B站走 view API 取真实标题/封面，中文用 GDI 系统字体渲染（VISE 无 CJK 字形）。
+> - **cookies.txt**：B站私密收藏夹/高音质、网易云无损。
+> - **中文文档**：[设置说明书](docs/CN-RADIO-MANUAL.md) · [给 AI 的快速添加电台指南](docs/CN-RADIO-AI-GUIDE.md) · [架构](docs/CN-RADIO-ARCHITECTURE.md)。
+
 Add your own station to GTA VI's radio wheel. Play local music, YouTube playlists, Plex or Spotify. With game audio on, you can hear the music coming from your car, muffled through closed doors and fading as you walk away.
 
 Rename the station, change controls and manage music from the pause menu. Add your own [station logo](#station-logo) with a single image file. Tune in from a car or a speaker, or let other drivers and shops pick Custom too. Custom doesn't add in-game DJ breaks or commercials.

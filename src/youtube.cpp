@@ -240,6 +240,67 @@ bool download(const std::wstring& url, const std::wstring& file)
     return ok;
 }
 
+// A small GET returning the body into out (a JSON API, not a file). referer is sent when set.
+bool http_get(const std::wstring& url, std::string& out, const wchar_t* referer = nullptr)
+{
+    out.clear();
+    URL_COMPONENTS uc{sizeof uc};
+    wchar_t host[256], path[4096];
+    uc.lpszHostName = host; uc.dwHostNameLength = 256;
+    uc.lpszUrlPath = path; uc.dwUrlPathLength = 4096;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) return false;
+    HINTERNET ses = WinHttpOpen(L"GTA6CustomRadio/1.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+    if (!ses) ses = WinHttpOpen(L"GTA6CustomRadio/1.2", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
+    if (!ses) return false;
+    HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
+    HINTERNET req = con ? WinHttpOpenRequest(con, L"GET", path, nullptr, nullptr, nullptr,
+                                             uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+    bool ok = false;
+    std::wstring hdrs;
+    if (referer) hdrs = std::wstring(L"Referer: ") + referer + L"\r\n";
+    if (req && WinHttpSendRequest(req, hdrs.empty() ? nullptr : hdrs.c_str(), (DWORD)hdrs.size(), nullptr, 0, 0, 0) &&
+        WinHttpReceiveResponse(req, nullptr)) {
+        DWORD status = 0, sz = sizeof status;
+        WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &sz, nullptr);
+        if (status == 200) {
+            std::vector<char> buf(1 << 15);
+            ok = true;
+            for (;;) {
+                DWORD got = 0;
+                if (!WinHttpReadData(req, buf.data(), (DWORD)buf.size(), &got)) { ok = false; break; }
+                if (!got) break;
+                out.append(buf.data(), got);
+            }
+        }
+    }
+    if (req) WinHttpCloseHandle(req);
+    if (con) WinHttpCloseHandle(con);
+    WinHttpCloseHandle(ses);
+    return ok;
+}
+
+// The length in seconds of a bilibili video, or -1 when unknown. A multi-P entry (BV..._p2) uses the
+// page the song is on (the view API's total is all pages added up).
+double bili_duration(const std::string& id)
+{
+    if (id.rfind("BV",0) != 0) return -1;
+    std::string body;
+    if (!http_get(L"https://api.bilibili.com/x/web-interface/view?bvid=" + widen(id), body,
+                  L"https://www.bilibili.com")) return -1;
+    Json root;
+    JsonParser ps{body.data(), body.data() + body.size()};
+    if (body.empty() || !ps.value(root) || root.kind != Json::Obj) return -1;
+    const Json* data = root.get("data");
+    if (!data || data->kind != Json::Obj) return -1;
+    if (const auto p = id.find("_p"); p != std::string::npos) {
+        const int n = atoi(id.c_str() + p + 2);
+        if (const Json* pages = data->get("pages"); pages && pages->kind == Json::Arr && n >= 1 && n <= (int)pages->arr.size())
+            return pages->arr[n-1].n("duration");
+        return -1;   // can't tell which page: keep it rather than drop a song the user wants
+    }
+    return data->n("duration");
+}
+
 bool find_file(const std::wstring& dir, const std::wstring& name, std::wstring& found, int depth = 0)
 {
     if (depth > 4) return false;
@@ -404,6 +465,23 @@ std::vector<YtTrack> list(const std::string& url, std::string* name = nullptr, b
         YtTrack t = track_from(root);
         if (!t.id.empty()) out.push_back(std::move(t));
     }
+    // CN edition: only a few-minute clip is a song. Drop bilibili videos that are a whole OST,
+    // playlist, livestream or long mix - they'd fill the cache with one file. The length needs a
+    // per-video view API call, so leave unknown ones (API failed) in rather than drop something the
+    // user wants. multi-P entries use the page they are on.
+    static const double kMaxSongSec = 360;   // 6 minutes: a "song", not a mix/OST/livestream
+    for (auto it = out.begin(); it != out.end(); ) {
+        if (it->id.rfind("BV",0) == 0 && it->duration <= 0) {
+            const double d = bili_duration(it->id);
+            if (d > kMaxSongSec) {
+                L("youtube: skipping %s (%s, %.0f s): not a song", it->id.c_str(), it->title.c_str(), d);
+                it = out.erase(it);
+                continue;
+            }
+            it->duration = d;   // cached so a later list call doesn't ask again
+        }
+        ++it;
+    }
     if (untitled && !full && !g_quit) {
         L("youtube: SoundCloud only gave track numbers for %s; reading each song's name (takes a while for a big set)",
           url.c_str());
@@ -420,7 +498,7 @@ std::vector<YtTrack> list(const std::string& url, std::string* name = nullptr, b
 // ---- disk cache -----------------------------------------------------------------------------
 void prune_cache()
 {
-    struct F { std::wstring path; std::string id; unsigned long long size; FILETIME used; };
+    struct F { std::wstring path; std::string id; unsigned long long size; FILETIME used; bool partial; };
     std::vector<F> files;
     unsigned long long total = 0;
     WIN32_FIND_DATAW fd;
@@ -429,25 +507,39 @@ void prune_cache()
     do {
         if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)) continue;
         const auto n=narrow(fd.cFileName);
-        // Delete only completed YouTube / SoundCloud audio, never partial downloads or unrelated user files.
         const auto dot=n.find('.');
         if (dot==std::string::npos) continue;
         const auto id=n.substr(0,dot);
         const bool id_chars=id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos;
         const bool youtube_id=id_chars && (dot==11 || (dot==12 && id.rfind("BV",0)==0) || all_digits(id));
         if (!youtube_id && !soundcloud_track(id)) continue;
-        const auto ext=n.substr(dot+1);
-        if (ext!="webm" && ext!="m4a" && ext!="mp4" && ext!="opus" && ext!="ogg" && ext!="mp3" && ext!="aac") continue;
+        // A finished song, or a half-written download (yt-dlp leaves <id>.<ext>.part / .ytdl / .temp).
+        // Partials never become a playable file, so they are counted and dropped first - except the
+        // one being written right now, or the download would be killed mid-way.
+        const bool partial = n.find(".part") != std::string::npos || n.find(".ytdl") != std::string::npos ||
+                             n.find(".temp") != std::string::npos;
+        if (!partial) {
+            const auto ext=n.substr(dot+1);
+            if (ext!="webm" && ext!="m4a" && ext!="mp4" && ext!="opus" && ext!="ogg" && ext!="mp3" && ext!="aac") continue;
+        }
         const unsigned long long sz = (unsigned long long)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
-        files.push_back({g_cache + L"\\" + fd.cFileName, id, sz, fd.ftLastWriteTime});
+        files.push_back({g_cache + L"\\" + fd.cFileName, id, sz, fd.ftLastWriteTime, partial});
         total += sz;
     } while (FindNextFileW(h, &fd));
     FindClose(h);
-    std::sort(files.begin(), files.end(), [](const F& a, const F& b) { return CompareFileTime(&a.used, &b.used) < 0; });
+    // Partials first (leftovers, not music), then least-recently used finished songs.
+    std::sort(files.begin(), files.end(), [](const F& a, const F& b) {
+        if (a.partial != b.partial) return a.partial > b.partial;
+        return CompareFileTime(&a.used, &b.used) < 0;
+    });
     for (const F& f : files) {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (g_quit || !g_cache_mb || total <= ((unsigned long long)g_cache_mb << 20)) break;
-        if (g_pinned.count(f.id)) { g_deferred_prune=true; continue; }
+        if (f.partial) {
+            if (f.id == g_downloading) continue;   // being written right now: leave it alone
+        } else {
+            if (g_quit || !g_cache_mb || total <= ((unsigned long long)g_cache_mb << 20)) break;
+            if (g_pinned.count(f.id)) { g_deferred_prune=true; continue; }
+        }
         if (DeleteFileW(f.path.c_str())) total -= f.size;
     }
 }
@@ -570,9 +662,17 @@ void cacher()
             out, 600000, &code);
         const double secs = (GetTickCount64() - t0) / 1000.0;
         if (yt_cached(id, have)) {
-            L("youtube: saved %s%s in %.1f s (%.1f MiB)", id.c_str(), preload ? " (preload)" : "", secs,
-              file_size(have) / 1048576.0);
-            prune_cache();
+            // A whole OST / livestream slipped through (a YouTube id, or the list API failed): drop it
+            // instead of filling the cache with one file.
+            const unsigned long long sz = file_size(have);
+            if (sz > (200ull << 20)) {
+                L("youtube: dropped %s: %.1f MiB is not a song", id.c_str(), sz / 1048576.0);
+                DeleteFileW(have.c_str());
+            } else {
+                L("youtube: saved %s%s in %.1f s (%.1f MiB)", id.c_str(), preload ? " (preload)" : "", secs,
+                  sz / 1048576.0);
+                prune_cache();
+            }
         } else {
             L("youtube: couldn't save %s%s (yt-dlp exit code %lu after %.1f s)", id.c_str(), preload ? " (preload)" : "",
               (unsigned long)code, secs);

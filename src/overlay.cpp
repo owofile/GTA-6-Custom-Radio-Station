@@ -7,6 +7,7 @@
 #include "overlay.hpp"
 #include "radio_hud.hpp"
 #include "menu_stock_assets.hpp"
+#include "nowplaying.hpp"
 
 #include <windows.h>
 
@@ -49,21 +50,7 @@ LogFn g_log = nullptr;
 // that plugin's vise_luau_dispatch_ui every rendered frame. Plugins load in name order, so this
 // one (gta6-...) is first: it draws the bars that way (they then show up in recordings) and
 // passes both calls on, so other plugins (speedometer.asi, vise-luau.asi) keep working.
-struct UiBridge {
-    uint32_t size;
-    void* ctx;
-    void* begin_window; void* end_window; void* text; void* button; void* checkbox;
-    void* slider_float; void* slider_int; void* separator; void* same_line;
-    void* push_color; void* pop_color;
-    void(__cdecl* draw_rect)(void*, float, float, float, float, float, float, float, float, float);
-    void(__cdecl* draw_text)(void*, float, float, const char*, float, float, float, float);
-    void(__cdecl* draw_line)(void*, float, float, float, float, float, float, float, float, float);
-    int(__cdecl* draw_image)(void*, const char*, float, float, float, float, float, float, float, float);
-    uint32_t(__cdecl* load_font)(void*, const char*, float);
-    void* push_font; void* pop_font;
-    void(__cdecl* measure_text)(void*, const char*, uint32_t, float*, float*);
-    void(__cdecl* draw_text_ex)(void*, float, float, const char*, float, float, float, float, uint32_t);
-};
+// The UiBridge layout itself lives in overlay.hpp (shared with the now-playing popup).
 using SetBridgeFn = int(__cdecl*)(const UiBridge*);
 using DispatchFn = int(__cdecl*)(int);
 
@@ -847,6 +834,16 @@ bool bridge_draw(const fm::UiBridge* b)
     RECT rc{};
     if (!g_bridge_game || !GetClientRect(g_bridge_game, &rc) || rc.right <= 0 || rc.bottom <= 0) return false;
 
+    // The now-playing popup draws on a song change even when the wheel and the HUD cards are quiet,
+    // so it needs the swap chain's size here, before the quiet check below.
+    g_sc_game = g_bridge_game;
+    float sw = (float)rc.right, sh = (float)rc.bottom;
+    if (GetTickCount64() - g_sc_ms.load() < 3000 && g_sc_w.load() && g_sc_h.load()) {
+        sw = (float)g_sc_w.load();
+        sh = (float)g_sc_h.load();
+    }
+    fm::nowplaying_draw(b, sw, sh);
+
     float vol_k = 0.f;
     if (s.vol_ms) {
         const float age = (GetTickCount64() - s.vol_ms) / 1000.f;
@@ -869,13 +866,7 @@ bool bridge_draw(const fm::UiBridge* b)
     }
     if (!song && vol_k <= 0 && src_k <= 0 && !ctl && np_k <= 0) return true;
 
-    // VISE's overlay draws in the swap chain's pixels (see install_size_watch); the window when unknown.
-    g_sc_game = g_bridge_game;
-    float sw = (float)rc.right, sh = (float)rc.bottom;
-    if (GetTickCount64() - g_sc_ms.load() < 3000 && g_sc_w.load() && g_sc_h.load()) {
-        sw = (float)g_sc_w.load();
-        sh = (float)g_sc_h.load();
-    }
+    // VISE's overlay draws in the swap chain's pixels (see install_size_watch).
     {
         static float said_w = 0, said_h = 0;
         if (sw != said_w || sh != said_h) {

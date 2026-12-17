@@ -90,6 +90,7 @@ struct Source {
     std::string title;          // now-playing text (stream metadata or file name)
     std::string song;           // title alone (tag title, or the file name)
     std::string artist;         // artist tag; empty when unknown
+    std::string id;             // YouTube / bilibili / SoundCloud / Plex track id; empty for local & streams
     bool title_changed = false;
     // Returns frames written (interleaved s16). 0 = end of source / error.
     virtual size_t read(int16_t* out, size_t frames) = 0;
@@ -309,6 +310,7 @@ std::unique_ptr<Source> open_plex(const YtTrack& t, const std::function<bool()>&
     auto s = open_file(path);
     if (!s) return nullptr;
     // Plex's own song and artist names (what Plex shows), not the file's tags.
+    s->id = t.id;
     if (!t.title.empty()) {
         s->song = t.title;
         s->artist = t.artist;
@@ -321,6 +323,9 @@ std::unique_ptr<Source> open_youtube(const YtTrack& t)
 {
     auto s=std::make_unique<YtSource>(t.id,yt_page_url(t.id),true,t.duration);
     if (!s->ok) return nullptr;
+    // YtSource declares its own `id` (for the cache); set the base Source::id too, which is what the
+    // now-playing view reads (it was never set, so publish_title saw an empty id).
+    s->Source::id = t.id;
     s->song = t.title;
     s->artist = t.artist;
     s->title = t.artist.empty() ? t.title : t.artist + " - " + t.title;
@@ -881,6 +886,7 @@ void RadioEngine::set_shuffle(bool on)
 void RadioEngine::next_track()
 {
     repeat_ = false;   // another song: the repeat was for the one playing
+    user_switched_.store(true);   // a real skip; the popup only shows songs the user asked for
     if (is_spotify(station_.load())) { spotify_next(); return; }
     if (is_stream(station_.load())) { next_station(); return; }
     track_cmd_ = 0;
@@ -890,6 +896,7 @@ void RadioEngine::next_track()
 void RadioEngine::prev_track()
 {
     repeat_ = false;
+    user_switched_.store(true);
     if (is_spotify(station_.load())) { spotify_prev(); return; }
     if (is_stream(station_.load())) { prev_station(); return; }
     track_cmd_ = 2;
@@ -939,15 +946,29 @@ std::wstring RadioEngine::station_name(int i) const
     return (i >= 0 && i < count()) ? stations_[i].name : L"";
 }
 
-void RadioEngine::publish_title(const std::string& text, const std::string& song, const std::string& artist)
+void RadioEngine::publish_title(const std::string& text, const std::string& song, const std::string& artist,
+                                const std::string& id)
 {
-    std::lock_guard<std::mutex> lk(title_mx_);
-    if (text == np_.text && song == np_.title && artist == np_.artist) return;
-    // Streams only send one line ("Artist - Title" usually): it becomes the title.
-    np_.text = text;
-    np_.title = song.empty() ? text : song;
-    np_.artist = artist;
-    title_seq_++;
+    std::string new_id, new_title, new_artist;
+    {
+        std::lock_guard<std::mutex> lk(title_mx_);
+        const bool same = text == np_.text && song == np_.title && artist == np_.artist && id == np_.id;
+        if (log_) log_("engine: publish_title text='%s' song='%s' artist='%s' id='%s' dedup=%d",
+                       text.c_str(), song.c_str(), artist.c_str(), id.c_str(), (int)same);
+        if (same) return;
+        // Streams only send one line ("Artist - Title" usually): it becomes the title.
+        np_.text = text;
+        np_.title = song.empty() ? text : song;
+        np_.artist = artist;
+        np_.id = id;
+        title_seq_++;
+        new_id = id;
+        new_title = np_.title;
+        new_artist = np_.artist;
+    }
+    // A new song (or source): let the logo follow its cover and the popup show it. Called without the
+    // title lock so the listener (a request into the logo worker) can't deadlock against a now_playing() reader.
+    if (song_id_listener_) song_id_listener_(new_id, new_title, new_artist, user_switched_.load());
 }
 
 NowPlaying RadioEngine::now_playing() const
@@ -1297,6 +1318,7 @@ void RadioEngine::worker()
                         src = open_plex(t, [&] { return !quit_ && station_gen_.load() == gen && station_.load() == st; });
                         if (!src && (quit_ || station_gen_.load() != gen || station_.load() != st)) break;   // you moved on
                     } else {
+                        log_("engine: source youtube id='%s' title='%s'", t.id.c_str(), t.title.c_str());
                         src = open_youtube(t);
                     }
                     if (!src) { log_("custom-radio: skipped %s (couldn't play it)", t.title.c_str()); continue; }
@@ -1322,6 +1344,7 @@ void RadioEngine::worker()
                     np_pos_ = 0;
                 }
             } else {
+                log_("engine: source stream url='%s'", s.url.c_str());
                 src = open_stream(s.url, log_, &station_gen_, gen);
             }
             if (!src && !quit_ && (station_gen_.load() != gen || station_.load() != st)) {   // moved on while it loaded
@@ -1386,7 +1409,7 @@ void RadioEngine::worker()
             }
             log_("custom-radio: [%s] %s", narrow(s.name).c_str(), src->title.c_str());
             src->title_changed = false;
-            publish_title(src->title, src->song, src->artist);
+            publish_title(src->title, src->song, src->artist, src->id);
             // Through the game the PC's sound device isn't needed: a device that can't open doesn't stop Custom.
             if (!out.matches(2, src->rate) && !out.open(2, src->rate) && !game_feed_.load()) {
                 log_("custom-radio: could not open audio output (%u Hz, %u ch)", src->rate, src->channels);
@@ -1509,7 +1532,7 @@ void RadioEngine::worker()
         if (src->title_changed) {
             src->title_changed = false;
             log_("custom-radio: [%s] %s", narrow(stations_[src_station].name).c_str(), src->title.c_str());
-            publish_title(src->title, src->song, src->artist);
+            publish_title(src->title, src->song, src->artist, src->id);
         }
         if (got > 0) {
             if (through_game) {

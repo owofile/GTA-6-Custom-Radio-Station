@@ -272,7 +272,15 @@ const std::string &Menu::setting(const Field &f) const {
 }
 bool Menu::show_field(const Field &f, Tier tier) const {
     if (f.tier != tier || f.tier == Tier::ini) return false;
-    auto get = [&](const char *name) -> const std::string & { return setting(*field(name)); };
+    // A missing catalog entry (e.g. spotify/tidal/apple_music in this build) makes
+    // field() return nullptr. setting() then reads a null Field's key (offset 0) and
+    // passes NULL into data.find -> std::_Tree::_Find_lower_bound crash. Treat it as
+    // "not set" instead of dereferencing.
+    auto get = [&](const char *name) -> const std::string & {
+        if (const Field *p = field(name)) return setting(*p);
+        static const std::string empty;
+        return empty;
+    };
     if (f.key == "world_genre" || f.key == "world_share" || f.key == "music_boost") {
         if (audio_path() != AudioPath::game) return false;
         if (f.key == "world_share") return upper(get("world_genre")) == "ANY";

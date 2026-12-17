@@ -19,6 +19,7 @@
 //   radio.log     this plugin's log (also mirrored into vise.log)
 
 #include "custom_logo.hpp"
+#include "nowplaying.hpp"
 #include "radio_engine.hpp"
 #include "wheel_probe.hpp"
 #include "wheel_inject.hpp"
@@ -124,7 +125,7 @@ void flush_log_to_host()
 struct Config {
     bool radio_off_mode = false;     // mode=radio_off
     bool wheel_mode = true;          // mode=wheel: Custom station on the radio wheel
-    std::string station_name = "Custom";
+    std::string station_name = "bilibili";
     bool silence_clone = true;
     bool custom_text = true;
     int  station_icon = -1;
@@ -253,7 +254,7 @@ const char kDefaultIni[] =
     "; mode = radio_off  Custom plays whenever the game radio is set to OFF on the radio wheel\n"
     "mode=wheel\n"
     "; wheel mode: name shown on the radio wheel\n"
-    "station_name=Custom\n"
+    "station_name=bilibili\n"
     "; 1 = Custom is played by the game's own sound engine (car, speakers, outside: real direction,\n"
     ";     distance, walls). Needs custom-index.lsix next to this file; dj-index.lsix there also keeps\n"
     ";     the DJ quiet on Custom. 0 = the plugin plays it itself (the settings marked [own player]).\n"
@@ -1867,7 +1868,7 @@ void replace_all(std::string& s, const std::string& from, const std::string& to)
 // Custom's wheel label from wheel_text: {station}, {title}, {artist}, {song}.
 std::string wheel_label(const fm::NowPlaying& np)
 {
-    const std::string name = g_cfg.station_name.empty() ? std::string("Custom") : g_cfg.station_name;
+    const std::string name = g_cfg.station_name.empty() ? std::string("bilibili") : g_cfg.station_name;
     if (np.text.empty() || g_cfg.wheel_text.empty()) return name;
     std::string out = g_cfg.wheel_text;
     replace_all(out, "{station}", name);
@@ -2306,7 +2307,7 @@ void VISE_CALL on_tick(void*, double dt)
         // Asking the game whether the model label exists makes it look the label up (read only).
         (void)inv.call<bool>(N::HUD::DOES_TEXT_LABEL_EXIST, kTemplateLabel);
         if (fm::text_hook_have_template()) {
-            const std::string name = g_cfg.station_name.empty() ? std::string("Custom") : g_cfg.station_name;
+            const std::string name = g_cfg.station_name.empty() ? std::string("bilibili") : g_cfg.station_name;
             if (fm::text_hook_build(&logf, name)) {
                 // Ask the game itself whether Custom's label now resolves; only use it if it does.
                 const bool ok = inv.call<bool>(N::HUD::DOES_TEXT_LABEL_EXIST, fm::kCustomLabel);
@@ -2340,6 +2341,17 @@ void VISE_CALL on_tick(void*, double dt)
                 const std::string artist = np.text.empty() ? std::string() : cut_text(np.artist);
                 fm::text_hook_set_song(title, artist);
             }
+        }
+    }
+    // The wheel logo follows the song's cover through the engine's song-id listener (set before
+    // start()); this block only heartbeats so the log proves the tick is alive and shows the state.
+    if (g_cfg.wheel_mode) {
+        static double cover_hb = 2.0;
+        cover_hb -= dt;
+        if (cover_hb <= 0.0) {
+            cover_hb = 2.0;
+            logf("custom-radio: cover: hb seq=%u started=%d id='%s'", g_engine.now_playing_seq(),
+                 (int)g_engine_started, g_engine.now_playing().id.c_str());
         }
     }
     fm::song_hook_report(&logf);
@@ -3321,6 +3333,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         g_watch_quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g_watch = std::thread(watch_music, dir + L"\\music", files);
     }
+    // A new song's id (from the worker thread) makes Custom's wheel logo follow its cover and shows the
+    // now-playing popup. Kept in the engine so it works even when VISE stops the script tick (e.g. the
+    // wheel is open).
+    g_engine.set_song_id_listener([](const std::string& id, const std::string& title, const std::string& artist, bool user) {
+        logf("custom-radio: cover: engine id='%s' title='%s' user=%d", id.c_str(), title.c_str(), (int)user);
+        fm::custom_logo_cover(id);
+        fm::nowplaying_on_song(id, title, artist, user);
+    });
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
     g_engine.set_radio_clock(g_cfg.radio_clock);
     g_engine.set_repeat_count(g_cfg.repeat_count);
@@ -3372,6 +3392,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 
     fm::overlay_bind_vise_hud(api.get());   // VISE 0.5+: the HUD draws in VISE's overlay, not in windows
     fm::overlay_set_frame_hook(&pause_menu_frame);   // the settings page while no script ticks come (#70)
+    // The now-playing popup: on a song change it shows the cover + title + artist. VISE has no CJK
+    // glyphs, so the Chinese title is rendered with GDI and drawn as an image in the overlay.
+    fm::nowplaying_start(&logf, mdir + L"\\..\\scripts", dir + L"\\default_cover.png");
     if (api.register_tick(&on_tick, nullptr, &g_tick) == VISE_OK) {
         g_tick_registered = true;
         // The wheel-open prompt is also an input signal when station text is borrowed.
@@ -3407,6 +3430,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     fm::yt_stop();
     fm::plex_stop();
     fm::custom_logo_stop();
+    fm::nowplaying_stop();
     fm::radio_objects_uninstall();
     fm::world_mix_uninstall();
     fm::game_audio_uninstall();

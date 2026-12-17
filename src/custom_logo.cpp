@@ -4,9 +4,11 @@
 // (Gfx10 S4K: 16 x 16 blocks of 16 bytes per 4 KiB tile), 65536 bytes, one mip. The game reads it
 // with DirectStorage when the wheel's logos load; the plugin hands that read the encoded picture.
 #include "custom_logo.hpp"
+#include "json_lite.hpp"
 #include "wheel_probe.hpp"
 
 #include <windows.h>
+#include <winhttp.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -14,9 +16,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <memory>
+#include <mutex>
+#include <string>
 #include <thread>
 
 namespace fm {
@@ -31,6 +37,13 @@ constexpr size_t kTexBytes = 65536;
 LogFn g_log = nullptr;
 std::thread g_thread;
 std::atomic<bool> g_stop{false};
+
+// The current song's cover, fetched in the background and shown as Custom's logo (custom_logo_cover).
+std::thread g_cover_thread;
+std::mutex g_cover_mu;
+std::condition_variable g_cover_cv;
+std::string g_cover_pending;      // the latest id requested; empty = idle
+bool g_cover_quit = false;
 
 // ---- the picture -------------------------------------------------------------------------------
 // Read the PNG from this module (the ASI, or the offline test executable).
@@ -249,7 +262,12 @@ using OpenFileFn = HRESULT (*)(void*, const wchar_t*, const GUID*, void**);
 using CreateQueueFn = HRESULT (*)(void*, const DsQueueDesc*, const GUID*, void**);
 using EnqueueFn = void (*)(void*, const DsRequest*);
 
-std::vector<uint8_t> g_picture;                // the encoded picture; set before the hooks go in
+// The encoded picture the game's logo read gets (BC7, 65536 bytes), shared so an update on a song
+// change never frees the buffer a DirectStorage read is still copying. g_picture_prev keeps the one
+// before it alive until the next swap; reads complete in milliseconds, song changes are seconds apart.
+std::atomic<std::shared_ptr<const std::vector<uint8_t>>> g_picture;
+std::atomic<std::shared_ptr<const std::vector<uint8_t>>> g_picture_prev;
+std::atomic<std::shared_ptr<const std::vector<uint8_t>>> g_default_picture;   // set once at init, before the hooks
 std::atomic<OpenFileFn> g_open_file{nullptr};
 std::atomic<EnqueueFn> g_enqueue{nullptr};
 void** g_open_file_slot = nullptr;
@@ -257,6 +275,7 @@ void** g_enqueue_slot = nullptr;
 std::atomic<void*> g_ui_files[8]{};            // ttdb_ui.ttpf's file objects, as they are opened
 std::atomic<int> g_logged{0};
 std::atomic<int> g_swapped{0};
+std::atomic<int> g_near_logged{0};
 std::atomic<bool> g_seen_read{false};
 
 bool ends_with_ui_pool(const wchar_t* path)
@@ -300,21 +319,31 @@ void hooked_enqueue(void* queue, const DsRequest* request)
     if (!g_seen_read.exchange(true)) g_log("logo: the game's DirectStorage reads now pass through the plugin");
     if (request && request->offset == kLogoOffset) {
         if (const int how = logo_request(*request)) {
+            const auto pic = g_picture.load();
+            if (!pic) { next(queue, request); return; }
             DsRequest mine = *request;
             mine.options = (request->options & ~kZlib) | kMemorySource;
-            mine.source = g_picture.data();
+            mine.source = pic->data();
             mine.offset = 0;
             mine.source_size = uint32_t(kTexBytes);
             mine.intermediate_size = 0;
             if (g_swapped.fetch_add(1) < 4)
                 g_log("logo: the game is loading the logo texture; it gets your picture%s",
                       how == 2 ? " (the pool file was opened before the plugin started; matched by position)" : "");
+            else
+                g_log("logo: the game loaded the logo texture again (#%d); it gets your picture%s",
+                      g_swapped.load(), how == 2 ? " (matched by position)" : "");
             next(queue, &mine);
             return;
         }
         if (g_logged.fetch_add(1) < 4)
             g_log("logo: a read at the logo's position that is not the logo (options %llX, %u -> %u bytes); left alone",
                   (unsigned long long)request->options, request->source_size, request->destination_size);
+    } else if (request && request->offset >= kLogoOffset - 0x10000 && request->offset <= kLogoOffset + 0x10000) {
+        if (g_near_logged.fetch_add(1) < 10)
+            g_log("logo: a read near the logo's position (offset %llX, %u -> %u bytes, options %llX); left alone",
+                  (unsigned long long)request->offset, request->source_size, request->destination_size,
+                  (unsigned long long)request->options);
     }
     next(queue, request);
 }
@@ -421,16 +450,18 @@ void sleep_for(double seconds)
 void worker(std::wstring path)
 {
     std::string error;
-    g_picture = custom_logo_encode(path, error);
-    if (g_picture.empty()) {
+    auto pic = std::make_shared<const std::vector<uint8_t>>(custom_logo_encode(path, error));
+    if (pic->empty()) {
         g_log("logo: %s; Custom shows the Thrillbilly logo instead", error.c_str());
         return;
     }
+    g_default_picture = pic;
+    g_picture = pic;
     // DirectStorage is set up early; give it a minute in case the plugin starts first.
     for (int tries = 0; !g_stop.load(); ++tries) {
         error = install_hooks();
         if (error.empty()) {
-            g_log("logo: your picture is ready (%zu bytes); the game will get it when it loads the logo", g_picture.size());
+            g_log("logo: your picture is ready (%zu bytes); the game will get it when it loads the logo", pic->size());
             return;
         }
         if (tries >= 60) break;
@@ -439,12 +470,28 @@ void worker(std::wstring path)
     if (!g_stop.load()) g_log("logo: %s; Custom shows the Thrillbilly logo instead", error.c_str());
 }
 
-} // namespace
-
-std::vector<uint8_t> custom_logo_encode(const std::wstring& image_path, std::string& error)
+// ---- the current song's cover (bilibili / YouTube), shown as Custom's logo ---------------------
+std::string narrow(const std::wstring& w)
 {
-    std::vector<uint8_t> rgba;
-    if (!load_rgba(image_path, rgba, error)) return {};
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+std::wstring widen(const std::string& s)
+{
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+// rgba (256x256x4) -> the game's BC7 tiled layout.
+std::vector<uint8_t> encode_rgba_tiled(const std::vector<uint8_t>& rgba)
+{
     std::vector<uint8_t> tiled(kTexBytes);
     int px[16][4];
     for (int by = 0; by < kBlocks; ++by)
@@ -458,12 +505,227 @@ std::vector<uint8_t> custom_logo_encode(const std::wstring& image_path, std::str
     return tiled;
 }
 
+// Decode an image held in memory (a downloaded cover) to full-size RGBA + its dimensions.
+bool load_rgba_memory(const std::vector<uint8_t>& image, std::vector<uint8_t>& rgba, UINT& w, UINT& h, std::string& error)
+{
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    bool ok = false;
+    {
+        ComPtr<IWICImagingFactory> f;
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapDecoder> dec;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> conv;
+        HRESULT hr = S_OK;
+        char code[32];
+        if (FAILED(hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)))) {
+            std::snprintf(code, sizeof(code), " (%08lX)", (unsigned long)hr);
+            error = std::string("Windows' image decoder is not available") + code;
+        } else if (FAILED(hr = f->CreateStream(&stream)) || FAILED(hr = stream->InitializeFromMemory(const_cast<BYTE*>(image.data()), (DWORD)image.size())) ||
+                   FAILED(hr = f->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec))) {
+            std::snprintf(code, sizeof(code), " (%08lX)", (unsigned long)hr);
+            error = std::string("cannot read the cover (not an image Windows can decode)") + code;
+        } else if (FAILED(dec->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !w || !h)
+            error = "cannot read the cover";
+        else if (FAILED(f->CreateFormatConverter(&conv)) ||
+                 FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                         WICBitmapPaletteTypeCustom)))
+            error = "cannot convert the cover to RGBA";
+        else {
+            rgba.assign(size_t(w) * h * 4, 0);
+            if (SUCCEEDED(conv->CopyPixels(nullptr, w * 4, (UINT)rgba.size(), rgba.data()))) ok = true;
+            else error = "cannot read the cover's pixels";
+        }
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+    return ok;
+}
+
+// A GET over WinHTTP into memory. `referer` is sent when given (some CDNs want it).
+bool http_get_bytes(const std::wstring& url, std::vector<uint8_t>& out, const std::wstring& referer)
+{
+    URL_COMPONENTS uc{sizeof uc};
+    wchar_t host[256], path[4096];
+    uc.lpszHostName = host; uc.dwHostNameLength = 256;
+    uc.lpszUrlPath = path; uc.dwUrlPathLength = 4096;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) return false;
+    HINTERNET ses = WinHttpOpen(L"GTA6CustomRadio-Cover/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+    if (!ses) ses = WinHttpOpen(L"GTA6CustomRadio-Cover/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
+    if (!ses) return false;
+    WinHttpSetTimeouts(ses, 5000, 8000, 15000, 30000);
+    HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
+    HINTERNET req = con ? WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                             uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+    bool ok = false;
+    if (req) {
+        const std::wstring hdr = referer.empty() ? std::wstring() : L"Referer: " + referer;
+        const wchar_t* hdrp = hdr.empty() ? nullptr : hdr.c_str();
+        if (WinHttpSendRequest(req, hdrp, hdrp ? (DWORD)-1L : 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(req, nullptr)) {
+            DWORD status = 0, sz = sizeof status;
+            WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &sz, nullptr);
+            if (status == 200) {
+                std::vector<uint8_t> buf(1 << 16);
+                out.clear();
+                for (;;) {
+                    DWORD got = 0;
+                    if (!WinHttpReadData(req, buf.data(), (DWORD)buf.size(), &got)) { ok = false; break; }
+                    if (!got) break;
+                    out.insert(out.end(), buf.begin(), buf.begin() + got);
+                    if (out.size() > (8u << 20)) { ok = false; break; }   // 8 MiB cap
+                }
+                ok = !out.empty();
+            }
+        }
+    }
+    if (req) WinHttpCloseHandle(req);
+    if (con) WinHttpCloseHandle(con);
+    WinHttpCloseHandle(ses);
+    return ok;
+}
+
+// The cover image URL for a track id (bilibili BV or a YouTube video id), plus the Referer some
+// CDNs want. False = no cover known (local, SoundCloud, Plex, a live stream).
+bool fetch_cover_url(const std::string& id, std::wstring& url, std::wstring& referer)
+{
+    if (id.rfind("BV", 0) == 0) {
+        // A bilibili multi-P id may carry a _pN suffix (BV..._p2): the view API wants the plain bvid.
+        std::string bv = id;
+        if (const auto p = bv.rfind("_p"); p != std::string::npos && p + 2 < bv.size()) {
+            bool digits = true;
+            for (size_t i = p + 2; i < bv.size(); ++i) if (bv[i] < '0' || bv[i] > '9') { digits = false; break; }
+            if (digits) bv = bv.substr(0, p);
+        }
+        std::vector<uint8_t> body;
+        if (!http_get_bytes(L"https://api.bilibili.com/x/web-interface/view?bvid=" + widen(bv), body, L"https://www.bilibili.com"))
+            return false;
+        fm::json::Json root;
+        fm::json::JsonParser ps{reinterpret_cast<const char*>(body.data()), reinterpret_cast<const char*>(body.data() + body.size())};
+        if (!ps.value(root)) return false;
+        const fm::json::Json* data = root.get("data");
+        const fm::json::Json* pic = data ? data->get("pic") : nullptr;
+        if (!pic || pic->kind != fm::json::Json::Str || pic->str.empty()) return false;
+        url = widen(pic->str);
+        referer = L"https://www.bilibili.com";
+        return true;
+    }
+    if (id.size() == 11 && id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string::npos) {
+        url = L"https://i.ytimg.com/vi/" + widen(id) + L"/maxresdefault.jpg";
+        referer.clear();
+        return true;
+    }
+    return false;
+}
+
+void process_cover(const std::string& id)
+{
+    g_log("logo: cover worker got id='%s' (hooks %d)", id.c_str(), (int)(g_enqueue_slot != nullptr));
+    if (!g_enqueue_slot) return;   // the logo isn't live (no hooks) yet
+    std::wstring url, referer;
+    if (!id.empty() && fetch_cover_url(id, url, referer)) {
+        g_log("logo: cover url for %s: %s", id.c_str(), narrow(url).c_str());
+        std::vector<uint8_t> bytes;
+        if (http_get_bytes(url, bytes, referer)) {
+            std::string error;
+            auto pic = std::make_shared<const std::vector<uint8_t>>(custom_logo_encode_memory(bytes, error));
+            if (!pic->empty()) {
+                g_picture_prev = g_picture.exchange(pic);
+                g_log("logo: cover for %s is on the wheel", id.c_str());
+                return;
+            }
+            g_log("logo: cover for %s could not be encoded: %s", id.c_str(), error.c_str());
+            return;
+        }
+        g_log("logo: cover for %s could not be downloaded", id.c_str());
+        return;
+    }
+    // No cover (local, SoundCloud, Plex, a stream): put the default picture back.
+    if (const auto d = g_default_picture.load()) {
+        g_picture_prev = g_picture.exchange(d);
+        g_log("logo: cover for %s has no known image; default logo back", id.empty() ? "(empty id)" : id.c_str());
+    }
+}
+
+void cover_worker()
+{
+    for (;;) {
+        std::string id;
+        {
+            std::unique_lock<std::mutex> lk(g_cover_mu);
+            g_cover_cv.wait(lk, [] { return g_cover_quit || !g_cover_pending.empty(); });
+            if (g_cover_quit) break;
+            id = std::move(g_cover_pending);
+            g_cover_pending.clear();
+        }
+        // Only the latest request is kept, so a fast skip to the next song coalesces here.
+        process_cover(id);
+    }
+}
+
+} // namespace
+
+std::vector<uint8_t> custom_logo_encode(const std::wstring& image_path, std::string& error)
+{
+    std::vector<uint8_t> rgba;
+    if (!load_rgba(image_path, rgba, error)) return {};
+    return encode_rgba_tiled(rgba);
+}
+
+// The cover bytes (PNG/JPG/...) center-cropped to a square, scaled to 256x256, as 32bpp RGBA.
+bool custom_logo_decode_memory(const std::vector<uint8_t>& image, std::vector<uint8_t>& rgba, std::string& error)
+{
+    UINT w = 0, h = 0;
+    if (!load_rgba_memory(image, rgba, w, h, error)) return false;
+    if (w != h) {
+        // A video cover is 16:9; crop to the biggest centered square so it isn't distorted.
+        const UINT side = std::min(w, h), ox = (w - side) / 2, oy = (h - side) / 2;
+        std::vector<uint8_t> sq(size_t(side) * side * 4);
+        for (UINT y = 0; y < side; ++y)
+            std::memcpy(&sq[size_t(y) * side * 4], &rgba[(size_t(oy + y) * w + ox) * 4], side * 4);
+        rgba = std::move(sq);
+        w = h = side;
+    }
+    if (w != kSize || h != kSize) {
+        std::vector<uint8_t> out(size_t(kSize) * kSize * 4);
+        for (int y = 0; y < kSize; ++y) {
+            const double sy = double(y) * (h - 1) / (kSize - 1);
+            const int y0 = (int)sy, y1 = std::min(y0 + 1, int(h) - 1);
+            const double fy = sy - y0;
+            for (int x = 0; x < kSize; ++x) {
+                const double sx = double(x) * (w - 1) / (kSize - 1);
+                const int x0 = (int)sx, x1 = std::min(x0 + 1, int(w) - 1);
+                const double fx = sx - x0;
+                for (int c = 0; c < 4; ++c) {
+                    const double a = rgba[(size_t(y0) * w + x0) * 4 + c];
+                    const double b = rgba[(size_t(y0) * w + x1) * 4 + c];
+                    const double d = rgba[(size_t(y1) * w + x0) * 4 + c];
+                    const double e = rgba[(size_t(y1) * w + x1) * 4 + c];
+                    const double top = a + (b - a) * fx, bot = d + (e - d) * fx;
+                    out[(size_t(y) * kSize + x) * 4 + c] = uint8_t(std::clamp((int)std::nearbyint(top + (bot - top) * fy), 0, 255));
+                }
+            }
+        }
+        rgba = std::move(out);
+    }
+    return true;
+}
+
+// The cover bytes (PNG/JPG/...) center-cropped to a square, scaled to 256x256, encoded like
+// custom_logo_encode. Empty on failure (`error` says why).
+std::vector<uint8_t> custom_logo_encode_memory(const std::vector<uint8_t>& image, std::string& error)
+{
+    std::vector<uint8_t> rgba;
+    if (!custom_logo_decode_memory(image, rgba, error)) return {};
+    return encode_rgba_tiled(rgba);
+}
+
 bool custom_logo_start(LogFn log, const std::wstring& image_path)
 {
     if (g_thread.joinable()) return false;
     g_log = log;
     g_stop = false;
+    g_cover_quit = false;
     g_thread = std::thread(worker, image_path);
+    g_cover_thread = std::thread(cover_worker);
     return true;
 }
 
@@ -471,7 +733,24 @@ void custom_logo_stop()
 {
     g_stop = true;
     if (g_thread.joinable()) g_thread.join();
+    {
+        std::lock_guard<std::mutex> lk(g_cover_mu);
+        g_cover_quit = true;
+    }
+    g_cover_cv.notify_all();
+    if (g_cover_thread.joinable()) g_cover_thread.join();
     remove_hooks();
+}
+
+void custom_logo_cover(const std::string& id)
+{
+    if (!g_cover_thread.joinable()) { g_log("logo: cover request '%s' ignored (logo inactive)", id.c_str()); return; }
+    {
+        std::lock_guard<std::mutex> lk(g_cover_mu);
+        g_cover_pending = id;                 // latest wins; a fast skip coalesces
+    }
+    g_log("logo: cover request '%s' queued", id.c_str());
+    g_cover_cv.notify_one();
 }
 
 } // namespace fm

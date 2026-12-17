@@ -12,6 +12,25 @@
 
 namespace fm {
 
+// The VISE overlay draw bridge (vise_luau.h, vise_luau_ui_bridge_v1), the same layout the game's
+// overlay hands to the first plugin that exports vise_luau_set_ui_bridge. Defined here (not in the
+// .cpp's anonymous namespace) so the now-playing popup can draw through it too.
+struct UiBridge {
+    uint32_t size;
+    void* ctx;
+    void* begin_window; void* end_window; void* text; void* button; void* checkbox;
+    void* slider_float; void* slider_int; void* separator; void* same_line;
+    void* push_color; void* pop_color;
+    void(__cdecl* draw_rect)(void*, float, float, float, float, float, float, float, float, float);
+    void(__cdecl* draw_text)(void*, float, float, const char*, float, float, float, float);
+    void(__cdecl* draw_line)(void*, float, float, float, float, float, float, float, float, float);
+    int(__cdecl* draw_image)(void*, const char*, float, float, float, float, float, float, float, float);
+    uint32_t(__cdecl* load_font)(void*, const char*, float);
+    void* push_font; void* pop_font;
+    void(__cdecl* measure_text)(void*, const char*, uint32_t, float*, float*);
+    void(__cdecl* draw_text_ex)(void*, float, float, const char*, float, float, float, float, uint32_t);
+};
+
 // Keep device identity separate: "A" may be a keyboard key or an Xbox button.
 struct ControlHint {
     std::string action,keyboard,buttons;

@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -32,6 +33,7 @@ struct NowPlaying {
     std::string text;     // "Artist - Title" (or the title / file name / stream title alone)
     std::string title;    // song title alone
     std::string artist;   // empty when the file has no artist tag
+    std::string id;       // YouTube / bilibili / SoundCloud / Plex track id; empty for local files & streams
     double pos_s = 0, len_s = 0;   // position / length of the current song in seconds (0 = unknown)
 };
 
@@ -102,14 +104,23 @@ public:
     // now_playing_seq() changes every time it changes, so callers can poll cheaply.
     NowPlaying   now_playing() const;
     unsigned     now_playing_seq() const { return title_seq_.load(); }
+    // Called on the worker thread whenever the now-playing track changes (a new song, or the source
+    // changes): the resolved title, artist and id, and whether the user asked for this song (a track
+    // skip), as opposed to the radio starting or resuming on its own. Set once before start(); the
+    // Custom logo uses it to follow the song's cover, and the now-playing popup to show the card.
+    void         set_song_id_listener(std::function<void(const std::string&, const std::string&, const std::string&, bool)> cb)
+    { song_id_listener_ = std::move(cb); }
 
 private:
     void worker();
-    void publish_title(const std::string& text, const std::string& song, const std::string& artist);
+    void publish_title(const std::string& text, const std::string& song, const std::string& artist,
+                       const std::string& id = {});
 
     mutable std::mutex title_mx_;
     NowPlaying np_;
     std::atomic<unsigned> title_seq_{0};
+    std::atomic<bool> user_switched_{false};   // the user skipped a track; auto-play/restore never sets it
+    std::function<void(const std::string&, const std::string&, const std::string&, bool)> song_id_listener_;   // worker thread only
 
     LogFn log_ = nullptr;
     // Room for kMaxStations is reserved at start, so adding one never moves the others: readers on

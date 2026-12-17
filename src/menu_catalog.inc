@@ -6,7 +6,7 @@
 {"pause_when_unfocused","Pause when unfocused","Playback & volume","0","bool","",0,0,false,Tier::regular,"Pause Custom Radio when you switch to another app."},
 {"level_songs","Even out song volume","Playback & volume","1","bool","",0,0,false,Tier::regular,"Reduce volume differences between songs.","Applies to local, YouTube and Plex music from the next track. Spotify uses its own volume settings."},
 {"mode","Station activation mode","Playback & volume","wheel","choice","wheel|hotkey|radio_off",0,0,true,Tier::ini,"Choose Custom on the wheel, by shortcut, or when Radio Off is selected."},
-{"station_name","Station name","Wheel & appearance","Custom","text","",0,0,false,Tier::regular,"Change the name shown on the radio wheel.","Reopen the radio wheel to see the new name."},
+{"station_name","Station name","Wheel & appearance","bilibili","text","",0,0,false,Tier::regular,"Change the name shown on the radio wheel.","Reopen the radio wheel to see the new name."},
 {"game_sound","Play through the game's speakers","Playback & volume","1","bool","",0,0,true,Tier::ini,"Uses the game's speakers and effects instead of the mod's own player."},
 {"music_boost","Music boost (dB)","Playback & volume","6","float","",-12,18,false,Tier::advanced,"Make Custom Radio louder or quieter through the game speakers.","Loud peaks are softened to prevent distortion."},
 {"level_target","Target loudness (LUFS)","Playback & volume","-12","float","",-20,-10,false,Tier::advanced,"Set how loud songs should sound after volume adjustment.","Values closer to zero are louder. Takes effect on the next track."},
