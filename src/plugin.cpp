@@ -876,16 +876,20 @@ std::string utf8_cut(const std::string& s, int max_chars)
 }
 
 const char kDefaultYoutube[] =
-    "# GTA6 Custom Radio - YouTube / YouTube Music / SoundCloud links\n"
+    "# GTA6 Custom Radio (CN edition) - bilibili / NetEase Cloud Music links\n"
     "#\n"
-    "# One link per line: a playlist, an album or a single video. YouTube Music links work too, and so do\n"
-    "# SoundCloud links: a track, a set (playlist), or an artist's tracks or likes page.\n"
+    "# One link per line: a video, a playlist, an album or an artist. Both bilibili links\n"
+    "# (BV / av videos, multi-P, UP主 video/audio, 收藏夹, 歌单, 番剧, 音乐区AU) and NetEase\n"
+    "# Cloud Music links (song / album / artist / playlist / toplist / MV / 电台) work.\n"
     "# Each link is a music source on the Custom station (switch with the source button shown in the\n"
     "# controls box while the radio wheel is open, or Page Down).\n"
     "# You can put a name before a link:\n"
-    "#   Chill Mix=https://music.youtube.com/playlist?list=...\n"
+    "#   Chill Mix=https://www.bilibili.com/video/BV...\n"
     "# Lines starting with # are ignored. Changes count while the game runs: a link you put in is added\n"
     "# and a link you take out leaves Custom, a second or two after you save the file.\n"
+    "#\n"
+    "# Optional: put a Netscape cookies.txt (exported from a logged-in browser) in this data folder to\n"
+    "# unlock bilibili favorites / high-quality audio and NetEase lossless. Without it only free formats play.\n"
     "\n";
 
 // Use a stable identity for maps, but keep original links in the file, UI, and downloader.
@@ -3183,10 +3187,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     g_has_local = !files.empty();
     // hide_uninstalled: a streaming source only appears when its app is installed (Spotify and
     // TIDAL register a URL protocol on install; the known install folders are the fallback).
-    const bool spotify_on = g_cfg.spotify && (!g_cfg.hide_uninstalled || fm::streaming_app_installed(1));
-    const bool tidal_on = g_cfg.tidal && (!g_cfg.hide_uninstalled || fm::streaming_app_installed(3));
-    if (g_cfg.spotify && !spotify_on) logf("custom-radio: Spotify is not installed; its source stays hidden");
-    if (g_cfg.tidal && !tidal_on) logf("custom-radio: TIDAL is not installed; its source stays hidden");
+    // CN edition: streaming sources (Spotify / Apple Music / TIDAL) are disabled.
+    // The media-steer interface stays compiled (harmless when no Station uses it), so
+    // the fork can re-enable or swap sources without touching radio_engine.cpp.
+    const bool spotify_on = false;
+    const bool tidal_on = false;
+    const bool apple_on = false;
     g_spotify_station = -1;
     if (spotify_on) {
         g_spotify_station = (int)stations.size();
@@ -3196,7 +3202,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         stations.push_back(std::move(sp));
     }
     g_apple_station = -1;
-    if (g_cfg.apple_music) {
+    if (apple_on) {
         g_apple_station = (int)stations.size();
         fm::Station am;
         am.name = L"Apple Music";
@@ -3220,7 +3226,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     const auto startup_source_limit = library_slot_limit();
     for (auto& s : load_youtube(dir + L"\\youtube.txt")) {
         if (stations.size() >= startup_source_limit) break;
-        if (s.name.empty()) s.name = widen("YouTube " + std::to_string(yt_urls.size() + 1));
+        if (s.name.empty()) s.name = widen("Online " + std::to_string(yt_urls.size() + 1));
         const auto key=youtube_key(s.url);
         g_yt_known.push_back(key);
         g_yt_station[key] = (int)stations.size();
@@ -3231,7 +3237,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     // Plex: a source for each playlist named in plex.txt (and "library"); "*" adds the server's playlists
     // once they're read.
     write_text_if_missing(dir + L"\\plex.txt", kDefaultPlex);
-    PlexSetup plex = load_plex(dir + L"\\plex.txt");
+    // CN edition: Plex is disabled; plex.on() stays false so no Plex source registers.
+    PlexSetup plex{};
     std::vector<int> plex_station;   // per plex.sources entry: its station, or -1 ("*")
     if (plex.on()) {
         auto server=plex.cfg.server;

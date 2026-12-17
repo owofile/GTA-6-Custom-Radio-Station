@@ -192,8 +192,8 @@ std::string link_url(const std::string &line) {
     auto a = slash + 3, b = url.find('/', a);
     if (b == url.npos || b + 1 == url.size() ||
         !oneof(lower(url.substr(a, b - a)),
-               "youtube.com|www.youtube.com|music.youtube.com|m.youtube.com|youtu.be|www.youtu.be|"
-               "soundcloud.com|www.soundcloud.com|m.soundcloud.com|on.soundcloud.com"))
+               "bilibili.com|www.bilibili.com|m.bilibili.com|space.bilibili.com|"
+               "music.163.com|y.music.163.com"))
         return {};
     if (url.find_first_of("\\\"'<>|") != url.npos ||
         std::any_of(url.begin(), url.end(), [](unsigned char c) { return c < 32; }))
@@ -219,23 +219,42 @@ std::string youtube_identity(const std::string &url) {
         }
         return {};
     };
-    auto id=[](const std::string &s){return !s.empty() && s.find_first_not_of(
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")==s.npos;};
-    // SoundCloud: an artist, track, set or likes page; the path names it (soundcloud.com/artist/sets/name).
-    if (host.ends_with("soundcloud.com")) {
-        auto p=lower(path);
-        while (p.size()>1 && p.back()=='/') p.pop_back();
-        if (p.size()<2) return {};
-        return (host=="on.soundcloud.com" ? "https://on.soundcloud.com" : "https://soundcloud.com")+p;
+    // CN edition: only bilibili and NetEase Cloud Music.
+    // NetEase: hash-routed, https://music.163.com/#/song?id=N etc. canonicalize type+id.
+    if (host=="music.163.com" || host=="y.music.163.com") {
+        if (fragment==url.npos || fragment+1>=url.size()) return {};
+        auto h=url.substr(fragment+1);
+        auto hq=h.find('?');
+        auto hp=lower(h.substr(0,hq));
+        while (!hp.empty() && hp.front()=='/') hp.erase(0,1);
+        auto hparam=[&](const std::string &name)->std::string{
+            if (hq==h.npos) return {};
+            for (auto i=hq+1;i<h.size();){
+                const auto end=h.find('&',i);
+                const auto part=h.substr(i,end==h.npos?h.npos:end-i);
+                if (part.starts_with(name+"=")) return part.substr(name.size()+1);
+                if (end==h.npos) break;
+                i=end+1;
+            }
+            return {};
+        };
+        auto idv=hparam("id");
+        static const char* types[]={"song","album","artist","playlist","mv","dj","program","djradio","toplist","discover"};
+        bool ok=false;
+        for (auto t: types) if (hp==t){ok=true;break;}
+        return (ok && !idv.empty()) ? "https://music.163.com/#/"+hp+"?id="+idv : std::string{};
     }
-    const bool short_host=host=="youtu.be" || host=="www.youtu.be";
-    const bool deep=path.starts_with("/shorts/") || path.starts_with("/embed/") || path.starts_with("/live/");
-    if (!short_host && !deep && path!="/watch" && path!="/playlist") return {};
-    const auto list=param("list");
-    if (id(list)) return "https://www.youtube.com/playlist?list="+list;
-    const auto video=short_host ? path.substr(1) : deep ? path.substr(path.find('/',1)+1) :
-                     path=="/watch" ? param("v") : std::string{};
-    return id(video) ? "https://youtu.be/"+video : std::string{};
+    // bilibili: /video/BV... (multi-P ?p=N), space (video/audio/favlist/lists), audio/au..., bangumi, medialist.
+    if (host.ends_with("bilibili.com")) {
+        if (path.empty()) return {};
+        std::string keep;
+        for (const char* n : {"p","fid","season","series","type","id"}) {
+            auto v=param(n);
+            if (!v.empty()) { if (!keep.empty()) keep+="&"; keep+=std::string(n)+"="+v; }
+        }
+        return "https://www.bilibili.com"+path+(keep.empty()?std::string():"?"+keep);
+    }
+    return {};
 }
 std::string without_link(const std::string &s, const std::string &url) {
     if (url.empty()) return s;

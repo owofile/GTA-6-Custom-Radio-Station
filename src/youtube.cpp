@@ -187,8 +187,10 @@ bool run(const std::wstring& cmd, std::string& out, DWORD timeout_ms, DWORD* cod
 
 std::wstring ytdlp_cmd(const std::wstring& args)
 {
-    return q(g_tools + L"\\yt-dlp.exe") + L" --no-config --no-warnings --js-runtimes " +
-           q(L"deno:" + g_tools + L"\\deno.exe") + L" --ffmpeg-location " + q(g_tools) + L" " + args;
+    std::wstring c = q(g_tools + L"\\yt-dlp.exe") + L" --no-config --no-warnings --js-runtimes " +
+           q(L"deno:" + g_tools + L"\\deno.exe") + L" --ffmpeg-location " + q(g_tools);
+    if (!g_cfg.cookies.empty()) c += L" --cookies " + q(g_cfg.cookies);
+    return c + L" " + args;
 }
 
 // ---- downloads ------------------------------------------------------------------------------
@@ -393,7 +395,8 @@ std::vector<YtTrack> list(const std::string& url, std::string* name = nullptr, b
             if (soundcloud_track(t.id)) {
                 untitled = untitled || t.title.empty();
                 out.push_back(std::move(t));
-            } else if (t.id.size() == 11 && t.title != "[Deleted video]" && t.title != "[Private video]") {
+            } else if ((t.id.size() == 11 || t.id.rfind("BV",0) == 0 || all_digits(t.id))
+                       && t.title != "[Deleted video]" && t.title != "[Private video]") {
                 out.push_back(std::move(t));
             }
         }
@@ -430,8 +433,8 @@ void prune_cache()
         const auto dot=n.find('.');
         if (dot==std::string::npos) continue;
         const auto id=n.substr(0,dot);
-        const bool youtube_id=dot==11 &&
-            id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos;
+        const bool id_chars=id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos;
+        const bool youtube_id=id_chars && (dot==11 || (dot==12 && id.rfind("BV",0)==0) || all_digits(id));
         if (!youtube_id && !soundcloud_track(id)) continue;
         const auto ext=n.substr(dot+1);
         if (ext!="webm" && ext!="m4a" && ext!="mp4" && ext!="opus" && ext!="ogg" && ext!="mp3" && ext!="aac") continue;
@@ -719,6 +722,9 @@ void yt_start(LogFn log, const YtConfig& cfg, std::vector<std::string> urls,
     g_log = log;
     g_cfg = cfg;
     g_tools = cfg.dir + L"\\tools";
+    // CN edition: an optional cookies.txt in the data folder unlocks bilibili favorites / NetEase lossless.
+    if (!cfg.dir.empty() && GetFileAttributesW((cfg.dir + L"\\cookies.txt").c_str()) != INVALID_FILE_ATTRIBUTES)
+        g_cfg.cookies = cfg.dir + L"\\cookies.txt";
     yt_cache_init(cfg.dir,cfg.cache_mb);
     CreateDirectoryW(g_cache.c_str(), nullptr);
     g_quit = false;
@@ -731,6 +737,13 @@ bool yt_started() { return g_started; }
 std::string yt_page_url(const std::string& id)
 {
     if (soundcloud_track(id)) return "https://api.soundcloud.com/tracks/" + id.substr(3);
+    if (id.rfind("BV",0) == 0) {
+        // A bilibili multi-P entry may carry a _pN suffix (BV..._p2) -> restore ?p=N.
+        auto p=id.find("_p");
+        if (p!=std::string::npos) return "https://www.bilibili.com/video/"+id.substr(0,p)+"?p="+id.substr(p+2);
+        return "https://www.bilibili.com/video/"+id;
+    }
+    if (all_digits(id)) return "https://music.163.com/#/song?id="+id;
     return "https://www.youtube.com/watch?v=" + id;
 }
 

@@ -425,7 +425,7 @@ Menu::Rows Menu::rows() const {
         r.push_back({std::move(l), std::move(id), std::move(value), restart, std::move(pad)});
     };
     if (page == 2) {
-        add("Add copied YouTube / SoundCloud link", "add");
+        add("Add copied bilibili / NetEase link", "add");
         for (auto &l : act.links())
             add(l.second,l.first,act.link_status ? act.link_status(l.first) : "");
     }
@@ -443,7 +443,7 @@ Menu::Rows Menu::rows() const {
         auto tier = advanced ? Tier::advanced : Tier::regular;
         if (!advanced && group==groups[sources_tab]) {
             add("Local Files","@files");
-            add("YouTube Links","@links");
+            add("Online Links","@links");
         }
         if (group == "Controls") {
             auto cell = [&](const Field *f) { return f && show_field(*f, tier) ? display(*f,setting(*f)) : "-"; };
@@ -940,7 +940,7 @@ View Menu::view(unsigned long long now) const {
         v.tabs = categories(advanced);
         v.active_tab = category_index;
     }
-    static const char *titles[] = {"", "", "YouTube Links", "", "", "", "", "Advanced settings", ""};
+    static const char *titles[] = {"", "", "Online Links", "", "", "", "", "Advanced settings", ""};
     v.title = page == 4 ? group : page == 5 ? (specific_genre ? "Choose a genre" : spec->label)
               : page == 9 ? spec->label : page == 6 ? linkname : page == 8 ? binding_title
               : page == local_list ? "Local Files" : page == local_confirm ? "Delete local file?" : titles[page];
@@ -989,7 +989,7 @@ View Menu::view(unsigned long long now) const {
         const bool binding = id.starts_with('@');
         if (id=="@files") v.description="Browse songs, remove a song or open the music folder.";
         if (id=="@links") {
-            v.description="View, add or remove YouTube and YouTube Music links.";
+            v.description="View, add or remove bilibili and NetEase Cloud Music links.";
             v.note=youtube_access;
         }
         if (auto f = field(binding ? id.substr(1) : id)) {

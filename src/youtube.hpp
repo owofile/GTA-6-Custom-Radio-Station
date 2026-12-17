@@ -36,6 +36,7 @@ struct YtConfig {
     bool auto_download = true;  // fetch missing tools
     bool auto_update = true;    // run yt-dlp -U once per start
     int cache_mb = 2048;        // song cache size limit (0 = don't cache)
+    std::wstring cookies;       // optional Netscape cookies.txt (bilibili SESSDATA / NetEase MUSIC_U)
 };
 
 // Starts a background thread: makes sure the tools are there, then lists every link and calls

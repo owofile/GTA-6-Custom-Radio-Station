@@ -210,7 +210,7 @@ static void menu_youtube_changed() {
 std::string add_youtube_link_from_menu(const std::string &copied) {
     const auto url = fm::menu::link_url(copied);
     if (url.size()>2048 || fm::menu::youtube_identity(url).empty())
-        return "Copy a YouTube, YouTube Music or SoundCloud link first.";
+        return "Copy a bilibili or NetEase Cloud Music link first.";
     const auto path = menu_youtube_file();
     std::string before, err;
     if (!fm::menu::read_file(path, before))
