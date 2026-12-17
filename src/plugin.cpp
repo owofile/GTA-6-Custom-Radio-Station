@@ -21,6 +21,7 @@
 #include "custom_logo.hpp"
 #include "nowplaying.hpp"
 #include "radio_engine.hpp"
+#include "radios.hpp"
 #include "wheel_probe.hpp"
 #include "wheel_inject.hpp"
 #include "world_mix.hpp"
@@ -2023,6 +2024,10 @@ void take_added_youtube()
 bool reload_youtube_txt()
 {
     const std::wstring path = g_data_dir + L"\\youtube.txt";
+    // CN edition: with radios.json present, the wheel is radio-driven and radios.json changes need a
+    // restart ("set it up outside, then start the game"). Only a radios.json-less setup hot-reloads
+    // youtube.txt, as before.
+    if (GetFileAttributesW((g_data_dir + L"\\radios.json").c_str()) != INVALID_FILE_ATTRIBUTES) return false;
     bool loaded = false;
     std::vector<fm::Station> list = load_youtube(path, &loaded);
     if (!loaded) return false; // a temporary sharing failure is not an empty list
@@ -3236,15 +3241,30 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     g_lyrics.start(&logf, dir);
     g_yt_txt_time = file_time(dir + L"\\youtube.txt");
     const auto startup_source_limit = library_slot_limit();
-    for (auto& s : load_youtube(dir + L"\\youtube.txt")) {
-        if (stations.size() >= startup_source_limit) break;
-        if (s.name.empty()) s.name = widen("Online " + std::to_string(yt_urls.size() + 1));
-        const auto key=youtube_key(s.url);
-        g_yt_known.push_back(key);
-        g_yt_station[key] = (int)stations.size();
-        yt_station.push_back((int)stations.size());
-        yt_urls.push_back(s.url);
-        stations.push_back(std::move(s));
+    // CN edition: radios.json drives the wheel (one station per radio; a radio's sources merge into
+    // its library). Without radios.json, youtube.txt becomes one default radio, so nothing is lost.
+    std::vector<fm::Radio> radios;
+    std::string radio_err;
+    if (fm::load_radios(dir + L"\\radios.json", dir + L"\\youtube.txt", L"bilibili", radios, &radio_err)) {
+        for (auto& r : radios) {
+            if (stations.size() >= startup_source_limit) break;
+            if (r.sources.empty()) continue;   // an empty radio has nothing to play; skip its wheel slot
+            fm::Station s;
+            s.name = r.name;
+            s.url = r.sources[0].url;   // a radio is one wheel entry; its id is the first source
+            s.youtube = true;
+            const int idx = (int)stations.size();
+            for (auto& src : r.sources) {
+                const auto key = youtube_key(src.url);
+                g_yt_known.push_back(key);
+                g_yt_station[key] = idx;
+                yt_station.push_back(idx);
+                yt_urls.push_back(src.url);
+            }
+            stations.push_back(std::move(s));
+        }
+    } else {
+        logf("custom-radio: radios.json: %s", radio_err.c_str());
     }
     // Plex: a source for each playlist named in plex.txt (and "library"); "*" adds the server's playlists
     // once they're read.
@@ -3359,7 +3379,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     }
     if (!yt_urls.empty()) {
         fm::yt_start(&logf, yt_config(), yt_urls, [yt_station](int i, std::vector<fm::YtTrack> t) {
-            if (i >= 0 && i < (int)yt_station.size()) g_engine.set_tracks(yt_station[i], std::move(t));
+            // A radio has several sources resolving to the same station: append merges them all.
+            if (i >= 0 && i < (int)yt_station.size()) g_engine.append_tracks(yt_station[i], std::move(t));
         });
     }
     if (plex.on()) {

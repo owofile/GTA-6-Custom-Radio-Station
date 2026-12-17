@@ -31,6 +31,7 @@
 #include <memory>
 #include <random>
 #include <unordered_map>
+#include <unordered_set>
 
 extern "C" {
 #include "../third_party/dr_flac.h"
@@ -916,6 +917,29 @@ void RadioEngine::set_tracks(int station, std::vector<YtTrack> tracks)
         if (!plex_track(t.id)) ids.push_back(t.id);   // Plex songs are measured as the files they become
     if (!ids.empty()) level_note_youtube(ids);
     yt_[station] = std::make_shared<const std::vector<YtTrack>>(std::move(tracks));
+}
+
+void RadioEngine::append_tracks(int station, std::vector<YtTrack> tracks)
+{
+    std::lock_guard<std::mutex> lk(yt_mu_);
+    if (station < 0 || station >= (int)yt_.size()) return;
+    // A radio groups several sources (bilibili favorites, playlists, ...): every source resolves
+    // to the same station, so each append merges into the library instead of replacing it.
+    auto cur = yt_[station];   // null = still loading, empty = failed
+    auto merged = std::make_shared<std::vector<YtTrack>>();
+    if (cur) merged->insert(merged->end(), cur->begin(), cur->end());
+    std::unordered_set<std::string> have;
+    for (const YtTrack& t : *merged) have.insert(t.id);
+    for (YtTrack& t : tracks)
+        if (have.insert(t.id).second) merged->push_back(std::move(t));
+    // Only prefetch on the first fill, so a multi-source radio does not queue several downloads at once.
+    if (!cur && !merged->empty())
+        yt_prefetch({(*merged)[shuffle_ ? (size_t)(GetTickCount64() % merged->size()) : 0].id});
+    std::vector<std::string> ids;
+    for (const YtTrack& t : *merged)
+        if (!plex_track(t.id)) ids.push_back(t.id);
+    if (!ids.empty()) level_note_youtube(ids);
+    yt_[station] = merged;
 }
 
 int RadioEngine::track_list_state(int station)

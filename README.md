@@ -1,13 +1,37 @@
 # GTA6 Custom Radio
 
-> **CN 版（本 fork）**：基于 [kunaiss/GTA-6-Custom-Radio-Station](https://github.com/kunaiss/GTA-6-Custom-Radio-Station) 的定制版，本仓库 [owofile/GTA-6-Custom-Radio-Station](https://github.com/owofile/GTA-6-Custom-Radio-Station)（分支 `cn-radio`）。
->
-> 特点：
-> - **电台源**：bilibili + 网易云音乐（替代上游的 Spotify / Apple Music / TIDAL / Plex），用 yt-dlp 下载。
-> - **默认电台名**：`bilibili`（设置里可改回 `Custom`）。
-> - **切歌弹窗**：右上角弹出当前歌的封面 + 中文歌名 + 上传者，几秒后淡出。B站走 view API 取真实标题/封面，中文用 GDI 系统字体渲染（VISE 无 CJK 字形）。
-> - **cookies.txt**：B站私密收藏夹/高音质、网易云无损。
-> - **中文文档**：[设置说明书](docs/CN-RADIO-MANUAL.md) · [给 AI 的快速添加电台指南](docs/CN-RADIO-AI-GUIDE.md) · [架构](docs/CN-RADIO-ARCHITECTURE.md)。
+# CN 版（本 fork）
+
+基于 [kunaiss/GTA-6-Custom-Radio-Station](https://github.com/kunaiss/GTA-6-Custom-Radio-Station) 的定制版，
+仓库 [owofile/GTA-6-Custom-Radio-Station](https://github.com/owofile/GTA-6-Custom-Radio-Station)（分支 `cn`）。
+
+## 这是什么
+
+GTA6 电台扩展的**中文定制版**：把 bilibili / 网易云音乐作为电台源（替代上游的 Spotify / Apple / TIDAL / Plex），
+支持**多电台**（外部工具管理，每个电台独立名字/来源/封面），切歌弹窗显示封面 + 中文歌名，B站只保留 6 分钟内歌曲，
+缓存自动清理不塞满。
+
+## 快速开始
+
+1. 装好（见 [设置说明书](docs/CN-RADIO-MANUAL.md)）。
+2. 双击 **`radio-tool.cmd`**（仓库根）→ 浏览器打开电台管理界面 → 添加电台、填名字、加来源
+   （输 BV 号 / 拖入已有来源 / 从 B站收藏夹拉取）、上传封面 → **保存**。
+3. **完全重启游戏**，wheel 上出现新电台（每电台一格，切电台 = 切曲库）。
+
+## 功能
+
+- **多电台**：`radios.json` + 外部 HTML 工具（`radio-tool.cmd`，本地 Deno 服务）。每电台独立
+  名字 / 来源 / 封面 / 播放模式 / 时长豁免；wheel 上每电台一格。详见 [CN-RADIO-RADIOS.md](docs/CN-RADIO-RADIOS.md)。
+- **来源展开**：工具里每个来源点"歌单"可列出里面的歌曲（标题 + 时长），超过 6 分钟的标注"将被跳过"。
+- **电台源**：bilibili + 网易云（yt-dlp 下载）；默认电台名 `bilibili`。
+- **切歌弹窗**：右上角封面 + 中文歌名 + 上传者，几秒淡出。B站走 view API 取真实标题/封面，中文用 GDI
+  系统字体渲染（VISE 无 CJK 字形）。
+- **只留 6 分钟内**：B站视频 >360s 当非歌曲（原声集/合集/直播），不进播放、不下载、不占缓存；单曲 >200MB 兜底删。
+- **缓存不塞满**：上限 `youtube_cache_mb`（本机 512MB），`.part` 下载残留自动清，超限 LRU 清理。
+- **cookies.txt**：B站私密收藏夹/高音质、网易云无损。
+- **中文文档**：[设置说明书](docs/CN-RADIO-MANUAL.md) · [给 AI 的快速添加电台指南](docs/CN-RADIO-AI-GUIDE.md) · [架构](docs/CN-RADIO-ARCHITECTURE.md) · [多电台](docs/CN-RADIO-RADIOS.md)。
+
+上游英文说明（安装、控制、设置、HUD、兼容性）见下方正文。
 
 Add your own station to GTA VI's radio wheel. Play local music, YouTube playlists, Plex or Spotify. With game audio on, you can hear the music coming from your car, muffled through closed doors and fading as you walk away.
 

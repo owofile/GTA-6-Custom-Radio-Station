@@ -158,3 +158,12 @@ scripts\fonts\                     Barlow（g_font_times 数字 fallback）
 - **`.part` 残留清理（关键修复）**：旧 `prune_cache` 只认完整音频扩展名，`.part`/`.ytdl`/`.temp` 永不清理、也不计入占用（磁盘实际超上限却不触发 LRU）。现在**先无条件删所有非正在下载的残留**，再按 LRU 压到 `youtube_cache_mb` 上限。`g_downloading` 保护正在写的。
 - **播放不落盘**：未缓存的歌由 `PcmProcess::start` 流式喂 ffmpeg（`-f bestaudio/best -o -`），不写缓存——所以跳过缓存不影响播放，只省空间。
 - 实测：清理前缓存 575MB（含 157MB 原声集 + 87MB `.part` 残留），清理后 34.2MB 全是 ≤6 分钟短歌。
+
+### 9.6 多电台（radios.json + 外部工具）
+
+- **模型**：`radios.json`（数据目录）里 `radios[]`，每个电台独立 `name`/`cover`/`shuffle`/`allow_long`/`sources[]`。没有该文件时用 `youtube.txt` 作默认电台（`src/radios.cpp` 的 `load_radios`，含迁移）。
+- **wheel 电台级**：每电台 = 一个 `Station`（`src/plugin.cpp` 加载循环），wheel 上一电台一格。曲库 = 该电台所有来源合并（`RadioEngine::append_tracks`，多来源去重合并，`yt_start` 回调改用它，避免后一个来源覆盖前一个）。
+- **外部工具**：`package/radio-tool/server.js`（Deno 后端，代理 B站 API + 读/写 radios.json + 封面上传）+ `index.html`（前端）+ `radio-tool.cmd`（双击启动，开 `127.0.0.1:8787`）。纯 HTML 直连 B站被 CORS 拦，后端带 `cookies.txt` 的 SESSDATA。**来源展开**：`/api/source/songs` 把来源列成歌曲（B站收藏夹翻页全列/单视频走 API，网易云等走 `yt-dlp --flat-playlist` 兜底），前端每来源"歌单"按钮展开显示标题+时长，>360s 标注"将被跳过"。
+- **生效时机**：`radios.json` 存在时，运行期改 `youtube.txt` 不热载（`reload_youtube_txt` 直接返回）——按"先外部设定、再进游戏"逻辑，改 `radios.json` 需完全重启。
+- **阶段1 存储不生效**：`shuffle` / `allow_long` / `cover` 写入 radios.json 但 wheel 播放仍全局设置 + 全局 6 分钟过滤。阶段2 再做 per-radio 生效。
+- **json 布尔注意**：`json_lite` 的 `n()` 只读 `Kind::Num`，布尔（`Kind::Bool`）要按 kind 判断（`radios.cpp` 的 `bool_of`），否则 `true` 读成 0。

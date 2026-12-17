@@ -6,6 +6,11 @@
 
 把来源加进电台 = **往 `youtube.txt` 里追加一行**。没有别的步骤，不需要改代码、不需要重编译。
 
+> **CN 版多电台（阶段1）**：数据目录已有 `radios.json` 时，电台由它驱动（每个电台独立名字/来源），
+> 此时改 `youtube.txt` 不再热载。AI 应改 `radios.json` 里对应电台的 `sources`（需**完全重启游戏**生效），
+> 或直接建议用户用外部工具 `radio-tool.cmd`。格式与用法见
+> [CN-RADIO-RADIOS.md](CN-RADIO-RADIOS.md)。没有 `radios.json` 时照本文走 `youtube.txt`（1-2 秒热载）。
+
 - 文件位置（数据目录）：`<游戏目录>\bin\plugins\gta6-custom-radio\youtube.txt`
   - 本机：`D:\game\shinen-amd\bin\plugins\gta6-custom-radio\youtube.txt`
 - **编码必须是 UTF-8**（无 BOM 也行），含中文来源名时尤其重要（程序按 CP_UTF8 读）。
@@ -47,7 +52,7 @@
 1. 确认用户给的链接是上面表格里的某种（不确定就贴给我，我来归类）。
 2. 读 `youtube.txt`，确认该来源不在（避免重复；同一链接计一次）。
 3. **追加一行** `名字=链接`（用 `write`/`edit` 工具，整文件重写，保持 UTF-8；不要用 `Add-Content`/`Out-File -Append`，会破坏编码）。
-4. 保存后**游戏内 1-2 秒自动生效**（引擎轮询 `youtube.txt`）：加的行进电台、删的行退出。不需要重启游戏。
+4. 保存后**游戏内 1-2 秒自动生效**（引擎轮询 `youtube.txt`）：加的行进电台、删的行退出。不需要重启游戏。（**若数据目录已有 `radios.json`，改的是它、需完全重启**，见上方说明。）
 5. 验证：看 `radio.log` 的 `youtube:` 行——应出现新来源的链接和 `N song(s)` 数量。数量为 0 或 `Failed` 说明链接无效/私密（需 cookies）。
 
 ## 注意事项

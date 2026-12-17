@@ -78,6 +78,7 @@ public:
     void set_clock_running(bool on) { clock_running_ = on; }
     void heartbeat();                 // called every game tick; audio pauses if ticks stop (game paused)
     void set_tracks(int station, std::vector<YtTrack> tracks);   // a YouTube station's songs (any thread)
+    void append_tracks(int station, std::vector<YtTrack> tracks); // merge more sources into a radio group's library
     int track_list_state(int station); // 0 checking, 1 ready, 2 failed
     // A new list of local music files (any thread): new songs join the play order at random places among
     // the ones not played yet, removed ones drop out, the song playing goes on.
