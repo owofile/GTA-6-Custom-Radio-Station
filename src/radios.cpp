@@ -97,6 +97,17 @@ bool load_radios(const std::wstring& json_path, const std::wstring& yt_txt_path,
                 rad.sources.push_back(std::move(rs));
             }
         }
+        if (const fm::json::Json* sn = r.get("songs"); sn && sn->kind == fm::json::Json::Arr) {
+            for (const fm::json::Json& s : sn->arr) {
+                if (s.kind != fm::json::Json::Obj) continue;
+                RadioSong song;
+                song.id = s.s("id");
+                if (song.id.empty()) continue;
+                song.title = s.s("title");
+                song.duration = s.n("duration");
+                rad.songs.push_back(std::move(song));
+            }
+        }
         if (rad.id.empty()) rad.id = "radio" + std::to_string(out.size());
         if (rad.name.empty()) rad.name = widen(rad.id);
         out.push_back(std::move(rad));

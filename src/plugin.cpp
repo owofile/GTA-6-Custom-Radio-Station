@@ -3245,15 +3245,18 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     // its library). Without radios.json, youtube.txt becomes one default radio, so nothing is lost.
     std::vector<fm::Radio> radios;
     std::string radio_err;
+    std::vector<int> radio_station;   // parallel to radios: each radio's station index, or -1 if skipped
     if (fm::load_radios(dir + L"\\radios.json", dir + L"\\youtube.txt", L"bilibili", radios, &radio_err)) {
         for (auto& r : radios) {
-            if (stations.size() >= startup_source_limit) break;
-            if (r.sources.empty()) continue;   // an empty radio has nothing to play; skip its wheel slot
+            if (stations.size() >= startup_source_limit) { radio_station.push_back(-1); continue; }
+            if (r.sources.empty() && r.songs.empty()) { radio_station.push_back(-1); continue; }
             fm::Station s;
             s.name = r.name;
-            s.url = r.sources[0].url;   // a radio is one wheel entry; its id is the first source
+            if (!r.sources.empty()) s.url = r.sources[0].url;   // a radio is one wheel entry
+            else s.url = "bv:" + r.songs[0].id;                 // id only needs to be stable/unique
             s.youtube = true;
             const int idx = (int)stations.size();
+            radio_station.push_back(idx);
             for (auto& src : r.sources) {
                 const auto key = youtube_key(src.url);
                 g_yt_known.push_back(key);
@@ -3382,6 +3385,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             // A radio has several sources resolving to the same station: append merges them all.
             if (i >= 0 && i < (int)yt_station.size()) g_engine.append_tracks(yt_station[i], std::move(t));
         });
+    }
+    // Songs added directly in the tool (radio.songs) need no URL resolution: build the tracks now.
+    for (size_t i = 0; i < radios.size() && i < radio_station.size(); ++i) {
+        if (radio_station[i] < 0 || radios[i].songs.empty()) continue;
+        std::vector<fm::YtTrack> tracks;
+        for (const auto& song : radios[i].songs)
+            tracks.push_back({song.id, song.title, "", song.duration});
+        g_engine.append_tracks(radio_station[i], std::move(tracks));
     }
     if (plex.on()) {
         fm::plex_start(&logf, plex.cfg, plex.sources, [plex_station](int i, std::string name,

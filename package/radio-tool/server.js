@@ -51,6 +51,41 @@ const biliHeaders = {
   ...(sess ? { "Cookie": "SESSDATA=" + sess } : {}),
 };
 
+// Full bilibili cookie header (every bilibili-domain cookie from cookies.txt): the nav /
+// folder-list APIs need the whole session, not just SESSDATA.
+function biliCookieHeader() {
+  try {
+    const parts = [];
+    for (const line of Deno.readTextFileSync(COOKIE_TXT).split(/\r?\n/)) {
+      const p = line.split("\t");
+      if (p.length >= 7 && p[0].includes("bilibili")) parts.push(p[5] + "=" + p[6]);
+    }
+    return parts.length ? parts.join("; ") : "";
+  } catch { return ""; }
+}
+const biliHeadersFull = () => ({
+  "Referer": "https://www.bilibili.com",
+  "User-Agent": UA,
+  ...(biliCookieHeader() ? { "Cookie": biliCookieHeader() } : {}),
+});
+
+async function biliNav() {
+  const r = await fetch("https://api.bilibili.com/x/web-interface/nav", { headers: biliHeadersFull() });
+  const j = await r.json();
+  if (j.code !== 0 || !j.data || !j.data.mid) throw new Error("not-logged-in");
+  return { mid: j.data.mid, uname: j.data.uname || "" };
+}
+
+// List the logged-in user's own favorites folders (name + id + count), so the tool never
+// asks for a raw media_id.
+async function biliFolders() {
+  const nav = await biliNav();
+  const r = await fetch(`https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${nav.mid}`, { headers: biliHeadersFull() });
+  const j = await r.json();
+  if (j.code !== 0) throw new Error("bili folders: " + j.message);
+  return (j.data.list || []).map((f) => ({ id: f.id, title: f.title, count: f.media_count || 0 }));
+}
+
 async function biliView(bvid) {
   const r = await fetch(`https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`, { headers: biliHeaders });
   const j = await r.json();
@@ -172,6 +207,13 @@ async function handler(req) {
   if (url.pathname === "/api/bili/fav") {
     try { return send(200, JSON.stringify(await biliFav(url.searchParams.get("media_id") || ""))); }
     catch (e) { return send(502, JSON.stringify({ error: String(e.message || e) })); }
+  }
+  if (url.pathname === "/api/bili/folders") {
+    try { return send(200, JSON.stringify(await biliFolders())); }
+    catch (e) {
+      const msg = String(e.message || e);
+      return send(msg.includes("not-logged-in") ? 401 : 502, JSON.stringify({ error: msg.includes("not-logged-in") ? "not-logged-in" : msg }));
+    }
   }
   if (url.pathname === "/api/source/songs") {
     try { return send(200, JSON.stringify(await sourceSongs(url.searchParams.get("url") || ""))); }

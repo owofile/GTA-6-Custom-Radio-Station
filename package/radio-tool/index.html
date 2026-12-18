@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Radio Tool - 电台管理</title>
 <style>
-  :root { --bg:#14141c; --panel:#1d1d2b; --line:#2c2c40; --text:#e8e8f0; --dim:#8a8aa0; --acc:#6f7cff; }
+  :root { --bg:#14141c; --panel:#1d1d2b; --line:#2c2c40; --text:#e8e8f0; --dim:#8a8aa0; --acc:#6f7cff; --warn:#c9a35a; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:system-ui,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
-  .wrap { display:grid; grid-template-columns:240px 1fr 340px; gap:16px; padding:16px; height:100vh; }
+  .wrap { display:grid; grid-template-columns:240px minmax(0,1fr) 380px; gap:16px; padding:16px; height:100vh; }
   .col { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; overflow:auto; }
   h1 { font-size:16px; margin:0 0 12px; }
   h2 { font-size:13px; margin:14px 0 8px; color:var(--dim); font-weight:600; }
@@ -21,6 +21,7 @@
   button:hover { border-color:var(--acc); }
   button.acc { background:var(--acc); border-color:var(--acc); color:#fff; }
   button.danger { background:#4a2a2a; border-color:#6a3a3a; }
+  button.mini { padding:2px 8px; font-size:12px; }
   input[type=text] { width:100%; background:#14141c; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:7px 10px; font-size:13px; }
   .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
   .row input { flex:1; }
@@ -30,7 +31,7 @@
   .src .s .u { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .src button { padding:4px 8px; font-size:12px; }
   .songs { padding:4px 8px; margin-bottom:6px; border:1px solid var(--line); border-radius:7px; background:#14141c; max-height:220px; overflow:auto; }
-  .song { display:flex; justify-content:space-between; gap:8px; padding:3px 2px; font-size:12px; border-bottom:1px solid #20202e; }
+  .song { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:3px 2px; font-size:12px; border-bottom:1px solid #20202e; }
   .song .t { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .song .m { color:var(--dim); white-space:nowrap; }
   .song.skip { color:#8a5a5a; }
@@ -40,24 +41,27 @@
   .coverbox { width:88px; height:88px; border:1px dashed var(--line); border-radius:8px; display:flex; align-items:center; justify-content:center; overflow:hidden; color:var(--dim); font-size:12px; background:#14141c; }
   .coverbox img { width:100%; height:100%; object-fit:cover; }
   .muted { color:var(--dim); font-size:12px; }
+  .warn { color:var(--warn); font-size:12px; line-height:1.6; }
   .tag { display:inline-block; background:#24243a; border:1px solid var(--line); border-radius:6px; padding:3px 7px; font-size:12px; margin:2px 3px 2px 0; cursor:pointer; }
   .tag:hover { border-color:var(--acc); }
   .savebar { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); display:flex; gap:10px; align-items:center; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:8px 14px; box-shadow:0 4px 18px #0008; }
   #status { font-size:12px; color:var(--dim); }
   .topbar { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  .dropzone { border:1px dashed transparent; border-radius:7px; transition:border-color .12s; }
+  .dropzone.over { border-color:var(--acc); }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <!-- 电台列表 -->
+  <!-- 电台列表（拖放目标：把右侧歌曲/收藏夹拖到电台上） -->
   <div class="col">
     <div class="topbar"><h1>电台</h1><button class="acc" onclick="addRadio()">+ 添加</button></div>
     <div id="radios"></div>
-    <div class="muted" style="margin-top:10px">保存后游戏内 1-2 秒生效（需游戏在运行）。</div>
+    <div class="muted" style="margin-top:10px">把右侧的歌曲或收藏夹直接拖到某个电台名上，即可加入。</div>
   </div>
 
-  <!-- 编辑 -->
-  <div class="col">
+  <!-- 编辑电台：名称/封面/播放 + 该电台自己的来源与歌曲 -->
+  <div class="col" id="editcol">
     <h1>编辑电台</h1>
     <div id="edit">
       <h2>名称</h2>
@@ -75,25 +79,42 @@
       <label class="lbl"><input type="checkbox" id="shuffle"> 随机播放</label>
       <label class="lbl"><input type="checkbox" id="allow_long"> 不受 6 分钟时长限制</label>
     </div>
+
+    <h2>来源（收藏夹 / 歌单）</h2>
+    <div id="sources"></div>
+    <div class="row">
+      <input type="text" id="newurl" placeholder="收藏夹链接或歌单 URL">
+      <button class="acc" onclick="addSource()">加为来源</button>
+    </div>
+    <h2>现有来源（youtube.txt）</h2>
+    <div id="existing" class="muted"></div>
+
+    <h2>歌曲（单曲管理）</h2>
+    <div id="songs"></div>
+    <div class="row">
+      <input type="text" id="newsong" placeholder="BV 号，如 BV1xx411c7mD">
+      <button onclick="addSong()">加为歌曲</button>
+    </div>
+    <div class="muted">超过 6 分钟的歌曲会被跳过（除非勾"不受时长限制"）。</div>
   </div>
 
-  <!-- 来源 -->
+  <!-- 曲库浏览器：我的收藏夹 + 收藏夹里的歌（独立于电台） -->
   <div class="col">
-    <h1>来源</h1>
-    <div id="sources"></div>
-    <h2>添加来源</h2>
+    <h1>曲库（收藏夹 / 链接）</h1>
+    <h2>我的 B站收藏夹</h2>
     <div class="row">
-      <input type="text" id="newurl" placeholder="BV号或链接，如 bilibili.com/video/BV...">
-      <button class="acc" onclick="addSource()">加</button>
+      <button class="acc" onclick="loadFolders()">列出我的收藏夹</button>
     </div>
-    <h2>从已有收藏夹加入</h2>
+    <div id="folders" class="muted">点"列出我的收藏夹"，就能看到你收藏夹的名字（不用手输 id）。</div>
+
+    <h2>收藏夹里的歌</h2>
+    <div id="fetched" class="muted">点上面某个收藏夹查看歌曲，点"+"加为本电台歌曲，或拖到左侧电台。</div>
+
+    <h2>从链接加单曲</h2>
     <div class="row">
-      <input type="text" id="favid" placeholder="B站收藏夹 media_id">
-      <button onclick="loadFav()">拉取</button>
+      <input type="text" id="pickurl" placeholder="BV号或链接">
+      <button onclick="pickLink()">解析</button>
     </div>
-    <div id="favlist" class="muted"></div>
-    <h2>现有来源（可拖入）</h2>
-    <div id="existing"></div>
   </div>
 </div>
 
@@ -104,38 +125,54 @@
 
 <script>
 let state = { radios: [], sel: -1 };
+let _folders = [];
+let _fetched = [];
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
   return r.json();
 }
 
+function parseBvid(s) {
+  s = (s || "").trim();
+  let m = s.match(/BV[0-9A-Za-z]{10}/);
+  return m ? m[0] : "";
+}
+function parseMediaUrl(s) {
+  s = (s || "").trim();
+  if (!s) return "";
+  return /^https?:\/\//i.test(s) ? s : "https://www.bilibili.com/video/" + s;
+}
+
 async function load() {
   state = await api("/api/radios");
-  if (!state.radios.length) state.radios.push({ id: "default", name: "bilibili", shuffle: true, allow_long: false, sources: [] });
+  if (!state.radios.length) state.radios.push({ id: "default", name: "bilibili", shuffle: true, allow_long: false, sources: [], songs: [] });
+  state.radios.forEach((r) => { if (!r.songs) r.songs = []; if (!r.sources) r.sources = []; });
   if (!Number.isInteger(state.sel) || state.sel < 0 || state.sel >= state.radios.length) state.sel = 0;
-  renderList(); renderEdit(); renderSources();
+  renderList(); renderEdit(); renderSources(); renderSongs();
   const ex = await api("/api/sources").catch(() => []);
   const el = document.getElementById("existing");
-  el.innerHTML = (ex && ex.length ? ex : []).map((s, i) =>
+  if (el) el.innerHTML = (ex && ex.length ? ex : []).map((s, i) =>
     `<span class="tag" draggable="true" ondragstart="dragSrc(event,'${(s.name||'').replace(/'/g,"\\'")}','${s.url.replace(/'/g,"\\'")}')"
-     onclick="addUrl('${s.url.replace(/'/g,"\\'")}','${(s.name||'').replace(/'/g,"\\'")}')">${(s.name||s.url)}</span>`).join("")
+     onclick="addSourceTo(state.sel,'${s.url.replace(/'/g,"\\'")}','${(s.name||'').replace(/'/g,"\\'")}')">${(s.name||s.url)}</span>`).join("")
     || '<span class="muted">youtube.txt 里没有来源</span>';
 }
 
+// ---- 电台列表 ------------------------------------------------------------------------------
 function renderList() {
   const el = document.getElementById("radios");
   el.innerHTML = state.radios.map((r, i) =>
-    `<div class="radio ${i===state.sel?"sel":""}" onclick="sel(${i})">
+    `<div class="radio ${i===state.sel?"sel":""}" onclick="sel(${i})"
+         ondragover="event.preventDefault()" ondrop="dropOnRadio(event,${i})">
        <div class="n">${escapeHtml(r.name||"未命名")}</div>
-       <div class="c">${r.sources.length} 个来源 · ${r.shuffle?"随机":"顺序"}${r.allow_long?" · 豁免时长":""}</div>
-     </div>`).join("") || '<span class="muted">还没有电台，点“添加”</span>';
+       <div class="c">${(r.sources||[]).length} 来源 · ${(r.songs||[]).length} 歌曲 · ${r.shuffle?"随机":"顺序"}${r.allow_long?" · 豁免":""}</div>
+     </div>`).join("") || '<span class="muted">还没有电台，点"添加"</span>';
 }
 
-function sel(i) { state.sel = i; renderList(); renderEdit(); renderSources(); }
+function sel(i) { state.sel = i; renderList(); renderEdit(); renderSources(); renderSongs(); }
 
 function addRadio() {
-  state.radios.push({ id: "radio" + Date.now(), name: "新电台" + (state.radios.length + 1), shuffle: true, allow_long: false, sources: [] });
+  state.radios.push({ id: "radio" + Date.now(), name: "新电台" + (state.radios.length + 1), shuffle: true, allow_long: false, sources: [], songs: [] });
   sel(state.radios.length - 1);
 }
 
@@ -143,22 +180,23 @@ function delRadio() {
   if (state.radios.length <= 1) { status("至少保留一个电台"); return; }
   if (!confirm("删除电台“" + (state.radios[state.sel].name || "") + "”？")) return;
   state.radios.splice(state.sel, 1);
-  state.sel = 0; renderList(); renderEdit(); renderSources();
+  state.sel = 0; renderList(); renderEdit(); renderSources(); renderSongs();
 }
 
+// ---- 编辑电台 ------------------------------------------------------------------------------
 function renderEdit() {
   const r = state.radios[state.sel]; if (!r) return;
   document.getElementById("name").value = r.name || "";
   document.getElementById("shuffle").checked = !!r.shuffle;
   document.getElementById("allow_long").checked = !!r.allow_long;
   const cb = document.getElementById("coverbox");
-  // An empty cover means "use the global logo.png", so preview that (the same file the wheel shows).
   const src = r.cover ? ("/api/cover/" + encodeURIComponent(r.cover)) : "/api/cover/logo.png";
   cb.innerHTML = `<img src="${src}" onerror="this.parentNode.textContent='无封面'">`;
   const hint = document.getElementById("coverhint");
   if (hint) hint.textContent = r.cover ? "已上传（阶段2 生效）" : "使用默认 logo.png（阶段2 每电台封面生效）";
 }
 
+// ---- 电台自己的来源 ------------------------------------------------------------------------
 function renderSources() {
   const r = state.radios[state.sel]; if (!r) return;
   const el = document.getElementById("sources");
@@ -166,9 +204,9 @@ function renderSources() {
     `<div class="src">
        <div class="s"><div class="t">${escapeHtml(s.name||s.url)}</div><div class="u">${escapeHtml(s.url)}</div></div>
        <button onclick="toggleSongs(${i})">歌单</button>
-       <button onclick="delSource(${i})">删</button>
+       <button class="danger" onclick="delSource(${i})">删</button>
      </div>
-     <div class="songs" id="songs-${i}" style="display:none"></div>`).join("") || '<span class="muted">没有来源（可输 BV 或从右侧拖入）</span>';
+     <div class="songs" id="songs-${i}" style="display:none"></div>`).join("") || '<span class="muted">没有来源（可输收藏夹链接或从右侧整夹加入）。</span>';
 }
 
 async function toggleSongs(i) {
@@ -196,42 +234,151 @@ async function toggleSongs(i) {
 }
 
 function addSource() {
-  const url = document.getElementById("newurl").value.trim();
+  const url = parseMediaUrl(document.getElementById("newurl").value);
   if (!url) return;
-  addUrl(url, "");
+  addSourceTo(state.sel, url, "");
   document.getElementById("newurl").value = "";
 }
 
-function addUrl(url, name) {
-  const r = state.radios[state.sel]; if (!r) return;
-  url = url.trim();
+function addSourceTo(i, url, name) {
+  const r = state.radios[i]; if (!r) return;
+  url = parseMediaUrl(url);
   if (!url) return;
-  if (!/^https?:\/\//i.test(url)) url = "https://www.bilibili.com/video/" + url;
-  if (r.sources.some((s) => s.url === url)) { status("已在来源里"); return; }
+  if (r.sources.some((s) => s.url === url)) { status("来源已在该电台"); return; }
   r.sources.push({ name: name || "", url });
-  renderSources();
+  if (i === state.sel) renderSources();
+  renderList();
 }
 
 function delSource(i) { state.radios[state.sel].sources.splice(i, 1); renderSources(); }
 
-async function loadFav() {
-  const id = document.getElementById("favid").value.trim();
-  if (!id) return;
-  const el = document.getElementById("favlist");
-  el.textContent = "拉取中…";
-  const r = await api("/api/bili/fav?media_id=" + encodeURIComponent(id)).catch((e) => ({ error: String(e) }));
-  if (r.error) { el.textContent = "失败：" + r.error; return; }
-  el.innerHTML = r.map((m) =>
-    `<span class="tag" onclick="addUrl('https://www.bilibili.com/video/${m.bvid}','${escapeAttr(m.title)}')">${escapeHtml(m.title)}</span>`).join("");
+// ---- 电台自己的歌曲（单曲管理） ------------------------------------------------------------
+function renderSongs() {
+  const r = state.radios[state.sel]; if (!r) return;
+  const el = document.getElementById("songs");
+  el.innerHTML = (r.songs || []).map((s, i) => {
+    const skip = s.duration > 360;
+    const min = s.duration ? Math.round(s.duration / 60) : "?";
+    return `<div class="src">
+       <div class="s"><div class="t">${escapeHtml(s.title||s.id)}</div><div class="u">${escapeHtml(s.id)} · ${min}min${skip ? " · 跳过" : ""}</div></div>
+       <button class="danger" onclick="delSong(${i})">删</button>
+     </div>`;
+  }).join("") || '<span class="muted">没有单曲（可输 BV 号或从右侧拖入）。</span>';
 }
 
-function dragSrc(ev, name, url) { ev.dataTransfer.setData("text/plain", url + "\n" + name); }
+async function addSong() {
+  const bvid = parseBvid(document.getElementById("newsong").value);
+  if (!bvid) { status("请输入 BV 号"); return; }
+  const v = await api("/api/bili/view?bvid=" + encodeURIComponent(bvid)).catch(() => null);
+  addSongTo(state.sel, bvid, (v && !v.error) ? v.title : bvid, (v && !v.error) ? (v.duration || 0) : 0);
+  document.getElementById("newsong").value = "";
+}
 
-document.getElementById("sources").addEventListener("dragover", (e) => e.preventDefault());
-document.getElementById("sources").addEventListener("drop", (e) => {
+function addSongTo(i, id, title, duration) {
+  const r = state.radios[i]; if (!r || !id) return;
+  if (r.songs.some((s) => s.id === id)) { status("歌曲已在该电台"); return; }
+  r.songs.push({ id, title: title || id, duration: duration || 0 });
+  if (i === state.sel) renderSongs();
+  renderList();
+  status("已加入：" + (title || id));
+}
+
+function delSong(i) { state.radios[state.sel].songs.splice(i, 1); renderSongs(); renderList(); }
+
+// ---- 曲库浏览器：我的收藏夹 ----------------------------------------------------------------
+async function loadFolders() {
+  const el = document.getElementById("folders");
+  el.textContent = "拉取中…";
+  const r = await api("/api/bili/folders").catch((e) => ({ error: String(e) }));
+  if (r.error === "not-logged-in" || (r.error && r.error.includes("not-logged-in"))) {
+    el.innerHTML = `<div class="warn">B站登录已失效。<br>请重新登录 B站，再导出 cookies.txt 到<br>
+      <b>D:\\game\\shinen-amd\\bin\\plugins\\gta6-custom-radio\\cookies.txt</b><br>
+      然后点"列出我的收藏夹"重试。</div>`;
+    return;
+  }
+  if (r.error) { el.textContent = "失败：" + r.error; return; }
+  _folders = r || [];
+  el.innerHTML = _folders.map((f, i) =>
+    `<div class="src" draggable="true" ondragstart="dragFolder(event,${i})">
+       <div class="s"><div class="t">${escapeHtml(f.title)}</div><div class="u">${f.count} 首</div></div>
+       <button onclick="openFolder(${i})">看歌曲</button>
+       <button onclick="addFolderAsSource(${i})">整夹加为来源</button>
+     </div>`).join("") || '<span class="muted">没有收藏夹。</span>';
+}
+
+async function openFolder(i) {
+  const f = _folders[i]; if (!f) return;
+  const el = document.getElementById("fetched");
+  el.textContent = "拉取中…";
+  const songs = await api("/api/source/songs?url=" + encodeURIComponent("https://www.bilibili.com/medialist/detail/ml" + f.id)).catch(() => []);
+  renderFetched(songs, f.title);
+}
+
+function addFolderAsSource(i) {
+  const f = _folders[i]; if (!f) return;
+  addSourceTo(state.sel, "https://www.bilibili.com/medialist/detail/ml" + f.id, f.title);
+}
+
+// ---- 曲库浏览器：收藏夹里的歌（独立列表） --------------------------------------------------
+function renderFetched(songs, label) {
+  const el = document.getElementById("fetched");
+  if (!songs || !songs.length) { el.textContent = "（无歌曲）"; _fetched = []; return; }
+  _fetched = songs;
+  const long = songs.filter((x) => x.duration > 360).length;
+  el.innerHTML = `<div class="muted">${escapeHtml(label||"")}：${songs.length} 首 · ${long} 首超6分钟将被跳过。点"+"加为本电台歌曲，或拖到左侧电台。</div>` +
+    songs.map((s, i) => {
+      const skip = s.duration > 360;
+      const min = s.duration ? Math.round(s.duration / 60) : "?";
+      return `<div class="song ${skip ? "skip" : ""}" draggable="true" ondragstart="dragSong(event,${i})">
+         <span class="t">${escapeHtml(s.title||s.id)}</span>
+         <span class="m">${min}min${skip ? "·跳过" : ""}</span>
+         <button class="mini" onclick="addSongToSel(${i})">+</button>
+       </div>`;
+    }).join("");
+}
+
+function addSongToSel(i) {
+  const s = _fetched[i]; if (!s) return;
+  addSongTo(state.sel, s.id, s.title, s.duration);
+}
+
+async function pickLink() {
+  const bvid = parseBvid(document.getElementById("pickurl").value);
+  if (!bvid) { status("请输入 BV 号或链接"); return; }
+  const v = await api("/api/bili/view?bvid=" + encodeURIComponent(bvid)).catch(() => null);
+  if (v && !v.error) renderFetched([{ id: v.bvid, title: v.title, duration: v.duration }], "解析结果");
+  else status("解析失败：" + ((v && v.error) || "未知"));
+}
+
+// ---- 拖放 -----------------------------------------------------------------------------------
+function readDrop(ev) {
+  try { return JSON.parse(ev.dataTransfer.getData("application/x-radio")); } catch { return null; }
+}
+function dragSong(ev, i) {
+  const s = _fetched[i]; if (!s) return;
+  ev.dataTransfer.setData("application/x-radio", JSON.stringify({ type: "song", id: s.id, title: s.title, duration: s.duration }));
+}
+function dragFolder(ev, i) {
+  const f = _folders[i]; if (!f) return;
+  ev.dataTransfer.setData("application/x-radio", JSON.stringify({ type: "src", url: "https://www.bilibili.com/medialist/detail/ml" + f.id, name: f.title }));
+}
+function dragSrc(ev, name, url) {
+  ev.dataTransfer.setData("application/x-radio", JSON.stringify({ type: "src", url, name }));
+}
+function dropOnRadio(ev, i) {
+  ev.preventDefault();
+  const d = readDrop(ev); if (!d) return;
+  if (d.type === "song") addSongTo(i, d.id, d.title, d.duration);
+  else if (d.type === "src") addSourceTo(i, d.url, d.name);
+}
+
+// 编辑区（中间列）也接受拖放 → 加到当前电台
+document.getElementById("editcol").addEventListener("dragover", (e) => e.preventDefault());
+document.getElementById("editcol").addEventListener("drop", (e) => {
   e.preventDefault();
-  const [url, name] = (e.dataTransfer.getData("text/plain") || "\n").split("\n");
-  addUrl(url, name || "");
+  const d = readDrop(e); if (!d) return;
+  if (d.type === "song") addSongTo(state.sel, d.id, d.title, d.duration);
+  else if (d.type === "src") addSourceTo(state.sel, d.url, d.name);
 });
 
 document.getElementById("coverfile").addEventListener("change", async (e) => {

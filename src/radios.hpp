@@ -13,13 +13,20 @@ struct RadioSource {
     std::string  url;    // bilibili / NetEase / playlist link
 };
 
+struct RadioSong {
+    std::string id;        // bilibili BV id / yt id (a single song, added per-song in the tool)
+    std::string title;
+    double      duration = 0;   // seconds, 0 = unknown
+};
+
 struct Radio {
     std::string  id;          // stable identifier (renames keep it)
     std::wstring name;        // wheel display name
     std::wstring cover;       // per-radio cover, data-folder relative (empty = global logo.png)
     bool         shuffle = true;    // stage 2: this radio's play mode (stored, not yet applied)
     bool         allow_long = false; // stage 2: this radio ignores the 6-minute song limit
-    std::vector<RadioSource> sources;
+    std::vector<RadioSource> sources;   // whole sources: bilibili folders / playlists / NetEase links
+    std::vector<RadioSong>   songs;     // single songs added by hand (per-song management)
 };
 
 // Parses radios.json. On a parse error returns false and fills err. When the file is missing (or
