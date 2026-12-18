@@ -1606,6 +1606,9 @@ static uint64_t seek_sample(const WheelSession& session,bool car,bool menu_open,
 WheelSeek wheel_seek;
 fm::RadioEngine g_engine;
 fm::Lyrics g_lyrics;
+// CN edition: radios.json drives the wheel (one station per radio). When true, the wheel label's
+// {station} and the startup label follow the radio playing now, so bilibili / gura show which one.
+bool g_radios_mode = false;
 // Repeat the song playing now (or stop repeating it): repeat_count more times, 0 = until stopped.
 void toggle_repeat()
 {
@@ -1869,7 +1872,11 @@ void replace_all(std::string& s, const std::string& from, const std::string& to)
 // Custom's wheel label from wheel_text: {station}, {title}, {artist}, {song}.
 std::string wheel_label(const fm::NowPlaying& np)
 {
-    const std::string name = g_cfg.station_name.empty() ? std::string("bilibili") : g_cfg.station_name;
+    // CN edition: with radios.json the {station} in the wheel label is the radio playing now (so
+    // bilibili / gura shows which one you're on), not the fixed station_name setting.
+    std::string name;
+    if (g_radios_mode) name = narrow(g_engine.station_name(g_engine.station_index()));
+    if (name.empty()) name = g_cfg.station_name.empty() ? std::string("bilibili") : g_cfg.station_name;
     if (np.text.empty() || g_cfg.wheel_text.empty()) return name;
     std::string out = g_cfg.wheel_text;
     replace_all(out, "{station}", name);
@@ -2312,7 +2319,10 @@ void VISE_CALL on_tick(void*, double dt)
         // Asking the game whether the model label exists makes it look the label up (read only).
         (void)inv.call<bool>(N::HUD::DOES_TEXT_LABEL_EXIST, kTemplateLabel);
         if (fm::text_hook_have_template()) {
-            const std::string name = g_cfg.station_name.empty() ? std::string("bilibili") : g_cfg.station_name;
+            // CN edition: with radios.json, name the wheel label after the radio the player is on.
+            std::string name;
+            if (g_radios_mode) name = narrow(g_engine.station_name(g_engine.station_index()));
+            if (name.empty()) name = g_cfg.station_name.empty() ? std::string("bilibili") : g_cfg.station_name;
             if (fm::text_hook_build(&logf, name)) {
                 // Ask the game itself whether Custom's label now resolves; only use it if it does.
                 const bool ok = inv.call<bool>(N::HUD::DOES_TEXT_LABEL_EXIST, fm::kCustomLabel);
@@ -3248,6 +3258,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     std::string radio_err;
     std::vector<int> radio_station;   // parallel to radios: each radio's station index, or -1 if skipped
     if (fm::load_radios(dir + L"\\radios.json", dir + L"\\youtube.txt", L"bilibili", radios, &radio_err)) {
+        g_radios_mode = true;   // wheel label's {station} and the startup label follow the radio now
         for (auto& r : radios) {
             if (stations.size() >= startup_source_limit) { radio_station.push_back(-1); continue; }
             if (r.sources.empty() && r.songs.empty()) { radio_station.push_back(-1); continue; }
