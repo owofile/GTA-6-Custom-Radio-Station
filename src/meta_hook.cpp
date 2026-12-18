@@ -28,13 +28,16 @@ constexpr uint32_t kTypeRadioStationSettings = 0x36;
 
 using MetaLookupFn = void*(__fastcall*)(void* store, uint32_t hash, uint32_t type);
 MetaLookupFn g_orig = nullptr;
-std::atomic<void*> g_custom_settings{nullptr};
 bool g_installed = false;
 
 void* __fastcall detour(void* store, uint32_t hash, uint32_t type)
 {
-    if (hash == kCustomHash && type == kTypeRadioStationSettings) {
-        if (void* s = g_custom_settings.load()) return s;
+    // CN edition: every Custom radio has its own station hash; answer each with its own settings copy.
+    if (type == kTypeRadioStationSettings) {
+        const int i = wheel_custom_index_from_hash(hash);
+        if (i >= 0) {
+            if (void* s = wheel_custom_settings(i)) return s;
+        }
     }
     return g_orig(store, hash, type);
 }
@@ -84,6 +87,9 @@ bool meta_hook_install(LogFn L)
     return true;
 }
 
-void meta_hook_set_custom_settings(void* settings) { g_custom_settings = settings; }
+void meta_hook_set_custom_settings(void* settings)
+{
+    (void)settings;   // kept for compatibility; the detour now answers per radio hash via wheel_inject
+}
 
 } // namespace fm

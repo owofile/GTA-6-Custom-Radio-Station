@@ -14,6 +14,7 @@
 
 #include "text_hook.hpp"
 #include <vise_game.hpp>
+#include "wheel_inject.hpp"
 #include "wheel_probe.hpp"
 
 #include <windows.h>
@@ -32,19 +33,25 @@ constexpr uint8_t kPrologue[14] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xC8, 0xF
 using DictLookupFn = void*(__fastcall*)(uint32_t dict, uint32_t hash);
 DictLookupFn g_orig = nullptr;
 std::atomic<void*> g_template{nullptr};   // a real text object (for the template label)
-std::atomic<void*> g_fake{nullptr};       // our object for kCustomLabel
+std::atomic<void*> g_fake{nullptr};       // our object for kCustomLabel (radio 0's name)
 uint32_t g_template_label = 0;
-// g_mem layout: +0x000 Custom's name object, +0x020 song title object, +0x030 artist object,
-// +0x400 / +0x800 name buffers, +0x1000 trampoline, +0x2000 / +0x2400 title buffers,
-// +0x2800 / +0x2C00 artist buffers. Each text object is {vtable, text pointer}; the pointer is
-// switched between its two buffers so a reader on another thread never sees half-written text.
+// g_mem layout: +0x000 radio name objects (kMaxRadioLabels * 0x10), +0x200 song title/artist objects,
+// +0x400 name buffers (kMaxRadioLabels * 2 * 0x400), +0x5000 trampoline, +0x6000 title buffers,
+// +0x6800 artist buffers. Each text object is {vtable, text pointer}; the pointer is switched between
+// its two buffers so a reader on another thread never sees half-written text.
 uint8_t* g_mem = nullptr;
 bool g_installed = false;
 int g_kind = 0;                           // 1 = UTF-8, 2 = UTF-16 (as the template uses)
-int g_active = 0;                         // which name buffer the fake object points at
 
-constexpr size_t kMemSize = 0x4000;
-constexpr size_t kNameBuf[2] = {0x400, 0x800};   // two 0x400-byte buffers (trampoline is at +0x1000)
+constexpr size_t kMemSize = 0x8000;
+constexpr int kMaxRadioLabels = 8;        // matches kMaxWheelRadios
+constexpr size_t kNameObjBase = 0x000;
+constexpr size_t kSongObjBase = 0x200;
+constexpr size_t kNameBufBase = 0x400;
+constexpr size_t kNameBufStep = 0x800;    // 2 * 0x400 per radio
+constexpr size_t kTrampOff = 0x5000;
+constexpr size_t kTitleBuf[2] = {0x6000, 0x6400};
+constexpr size_t kArtistBuf[2] = {0x6800, 0x6C00};
 
 // The wheel's song lines: labels joaat("<id>S") / joaat("<id>A") for a made-up text id that changes
 // with every song (so the wheel never keeps stale text). 0 = no label.
@@ -55,9 +62,16 @@ struct SongText {
     int active;
     std::atomic<uint32_t> label;
 };
-SongText g_song[2] = {{0x20, {0x2000, 0x2400}, 0, {0}}, {0x30, {0x2800, 0x2C00}, 0, {0}}};   // title, artist
+SongText g_song[2] = {{kSongObjBase, {kTitleBuf[0], kTitleBuf[1]}, 0, {0}},
+                      {kSongObjBase + 0x10, {kArtistBuf[0], kArtistBuf[1]}, 0, {0}}};   // title, artist
 std::atomic<bool> g_song_ready{false};
 uint32_t g_song_n = 0;
+
+// One name object per radio: radio i's wheel label hash is wheel_custom_hash(i).
+struct RadioName { size_t obj; size_t buf[2]; int active; uint32_t label; };
+RadioName g_radio[kMaxRadioLabels];
+int g_radio_n = 0;
+std::atomic<int> g_current_radio{0};
 
 // Writes text into a 0x400-byte buffer in the template's encoding. Returns false if it can't be encoded.
 bool write_text(uint8_t* str, const std::string& text)
@@ -102,9 +116,9 @@ void* __fastcall detour(uint32_t dict, uint32_t hash)
         if (!seen && n < kDicts) { g_dicts[n].store(dict, std::memory_order_relaxed); g_ndicts.store(n + 1, std::memory_order_release); }
     }
     if (hash == kWheelOpenLabel) g_open_ms.store(GetTickCount64(), std::memory_order_relaxed);
-    if (hash == kCustomLabel) {
-        if (void* f = g_fake.load()) return f;
-    }
+    // Each Custom radio has its own wheel label hash; answer with its own name object.
+    for (int i = 0; i < g_radio_n; ++i)
+        if (hash && hash == g_radio[i].label) return g_mem + g_radio[i].obj;
     if (g_song_ready.load(std::memory_order_acquire)) {
         for (const SongText& s : g_song) {
             if (hash && hash == s.label.load(std::memory_order_acquire)) return g_mem + s.obj;
@@ -247,7 +261,7 @@ bool text_hook_install(LogFn L, uint32_t template_label)
     if (!g_mem) { L("text: alloc failed"); return false; }
 
     // Trampoline: the 14 original bytes, then jmp [rip] back to target+14.
-    uint8_t* tramp = g_mem + 0x1000;
+    uint8_t* tramp = g_mem + kTrampOff;
     memcpy(tramp, kPrologue, 14);
     const uint8_t jmp_abs[6] = {0xFF, 0x25, 0, 0, 0, 0};
     memcpy(tramp + 14, jmp_abs, 6);
@@ -277,13 +291,14 @@ void text_hook_disable()
 {
     g_song_ready = false;
     g_fake = nullptr;
+    g_radio_n = 0;
 }
 
-bool text_hook_build(LogFn L, const std::string& name)
+bool text_hook_build(LogFn L, const std::vector<std::string>& names)
 {
     if (g_fake.load()) return true;
     const uintptr_t t = (uintptr_t)g_template.load();
-    if (!t || name.empty()) return false;
+    if (!t || names.empty()) return false;
     uint8_t obj[0x100] = {};
     if (!rd(t, obj, sizeof obj)) { L("text: template object unreadable"); return false; }
     for (int off = 0; off < 0x40; off += 16) {
@@ -303,14 +318,24 @@ bool text_hook_build(LogFn L, const std::string& name)
     if (!kind) { L("text: template +8 is not text; using fallback name"); return false; }
     L("text: template text at +%02X (%s): \"%s\"", field, kind == 1 ? "UTF-8" : "UTF-16", preview);
 
-    uint8_t* fake = g_mem;
-    memset(g_mem, 0, 0x1000);
-    memcpy(fake, obj, 0x10);   // vtable + text pointer only
+    const int n = (int)(std::min)(names.size(), (size_t)kMaxRadioLabels);
+    if (n < 1) return false;
+    memset(g_mem, 0, kNameBufBase + (size_t)kMaxRadioLabels * kNameBufStep);   // objects + name buffers
     g_kind = kind;
-    g_active = 0;
-    if (!write_text(g_mem + kNameBuf[0], name)) return false;
-    const uint64_t sp = (uint64_t)(uintptr_t)(g_mem + kNameBuf[0]);
-    memcpy(fake + field, &sp, 8);
+    g_radio_n = n;
+    for (int i = 0; i < n; ++i) {
+        RadioName& r = g_radio[i];
+        r.obj = kNameObjBase + (size_t)i * 0x10;
+        r.buf[0] = kNameBufBase + (size_t)i * kNameBufStep;
+        r.buf[1] = r.buf[0] + 0x400;
+        r.active = 0;
+        r.label = wheel_custom_hash(i);   // radio 0 = kCustomHash = kCustomLabel
+        memcpy(g_mem + r.obj, obj, 0x10); // vtable + text pointer only
+        if (!write_text(g_mem + r.buf[0], names[i])) return false;
+        const uint64_t sp = (uint64_t)(uintptr_t)(g_mem + r.buf[0]);
+        memcpy(g_mem + r.obj + field, &sp, 8);
+    }
+    g_fake = g_mem + g_radio[0].obj;
     // The song title / artist objects: same model, each pointing at its first (empty) buffer.
     for (SongText& s : g_song) {
         memcpy(g_mem + s.obj, obj, 0x10);
@@ -321,21 +346,31 @@ bool text_hook_build(LogFn L, const std::string& name)
         s.label = 0;
     }
     g_song_ready.store(true, std::memory_order_release);
-    g_fake = fake;
-    L("text: Custom label %08X now reads \"%s\"", kCustomLabel, name.c_str());
+    L("text: %d Custom radio label(s) built (radio 0 = %08X, %d name object(s))", n, (unsigned)g_radio[0].label, n);
+    return true;
+}
+
+void text_hook_set_current(int i)
+{
+    g_current_radio.store(i >= 0 && i < kMaxRadioLabels ? i : 0, std::memory_order_relaxed);
+}
+
+bool text_hook_set_radio(int i, const std::string& text)
+{
+    if (i < 0 || i >= g_radio_n || !g_kind || text.empty()) return false;
+    RadioName& r = g_radio[i];
+    // Fill the buffer the game is NOT reading, then switch the text pointer in one aligned
+    // 8-byte store, so a lookup on another thread sees either the old or the new name.
+    const int next = r.active ^ 1;
+    if (!write_text(g_mem + r.buf[next], text)) return false;
+    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_mem + r.obj + 8), (LONG64)(uintptr_t)(g_mem + r.buf[next]));
+    r.active = next;
     return true;
 }
 
 bool text_hook_set(const std::string& text)
 {
-    if (!g_fake.load() || !g_kind || text.empty()) return false;
-    // Fill the buffer the game is NOT reading, then switch the text pointer in one aligned
-    // 8-byte store, so a lookup on another thread sees either the old or the new name.
-    const int next = g_active ^ 1;
-    if (!write_text(g_mem + kNameBuf[next], text)) return false;
-    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_mem + 8), (LONG64)(uintptr_t)(g_mem + kNameBuf[next]));
-    g_active = next;
-    return true;
+    return text_hook_set_radio(g_current_radio.load(std::memory_order_relaxed), text);
 }
 
 bool text_hook_set_song(const std::string& title, const std::string& artist)

@@ -105,8 +105,9 @@ uint64_t apply(uint64_t st, Again again, uint64_t who, uint64_t what, bool place
     if (mode == Mode::genre) return st;
     const uint64_t custom = (uint64_t)wheel_clone();
     if (!custom) return st;
-    for (int i = 0; i < 8 && st == custom; ++i) st = again();
-    if (st == custom) st = 0;   // nothing but Custom came up: no station, like an empty pick
+    // The game can pick any of our clones (one per radio): they are all Custom, so re-roll any of them.
+    for (int i = 0; i < 8 && wheel_is_custom_station((uintptr_t)st); ++i) st = again();
+    if (wheel_is_custom_station((uintptr_t)st)) st = 0;   // only Custom came up: no station, like an empty pick
     // Hand the game Custom only while it is really in the station list (it can drop out until re-added).
     if (mode == Mode::any && st && roll(mix64(who * 31 + mix64(what) + mix64(st)), share_for(place)) && wheel_custom_on_wheel())
         st = custom;

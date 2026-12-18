@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace fm {
 
@@ -17,11 +18,17 @@ bool text_hook_have_template();
 // Allow the pause provider to publish only its own labels through the
 // existing dictionary when the runner already supplies UI translations.
 bool radio_menu_dictionary(bool enable);
-// Builds Custom's text object once a template has been seen. Returns true when Custom has a name.
-bool text_hook_build(LogFn log, const std::string& name);
+// Builds Custom's text objects once a template has been seen: one name object per radio (names[i]
+// is radio i's display name; its label hash comes from wheel_custom_hash(i)). Returns true when
+// Custom has a name. One name = the single-Custom behaviour.
+bool text_hook_build(LogFn log, const std::vector<std::string>& names);
 bool text_hook_ready();
-// Changes Custom's label text after text_hook_build succeeded (game thread). The game may keep
-// showing the old text until the radio wheel is opened again.
+// Which radio's name object text_hook_set writes (the plugin keeps it on the radio playing now).
+void text_hook_set_current(int i);
+// Changes the radio i name object's text after text_hook_build succeeded (game thread). The game
+// may keep showing the old text until the radio wheel is opened again.
+bool text_hook_set_radio(int i, const std::string& text);
+// Changes the current radio's name text (convenience; see text_hook_set_current).
 bool text_hook_set(const std::string& text);
 // The radio wheel's song lines for Custom: sets the text of Custom's song title / artist labels
 // (game thread). An empty string means no label (the game then shows no line).
