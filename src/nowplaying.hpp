@@ -34,7 +34,7 @@ std::string nowplaying_playlist_file();
 // Called every VISE overlay frame. win_w / win_h are the swap chain's size in pixels.
 void nowplaying_draw(const UiBridge* b, float win_w, float win_h);
 
-// CN edition: draw the playlist card (bottom-left) while the wheel is open. show comes from the
+// CN edition: draw the playlist card (top-left) while the wheel is open. show comes from the
 // overlay state. win_w / win_h are the swap chain's size.
 void nowplaying_playlist_draw(const UiBridge* b, float win_w, float win_h, bool show);
 

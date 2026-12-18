@@ -190,8 +190,23 @@ async function handler(req) {
   if (url.pathname === "/api/radios" && req.method === "GET") return send(200, JSON.stringify(readRadios()));
   if (url.pathname === "/api/radios" && req.method === "POST") {
     const body = await req.text();
-    try { JSON.parse(body); } catch { return send(400, JSON.stringify({ error: "bad JSON" })); }
+    let saved;
+    try { saved = JSON.parse(body); } catch { return send(400, JSON.stringify({ error: "bad JSON" })); }
     await Deno.writeTextFile(JSON_PATH, body);
+    // CN: the whole radios.json is replaced here, so drop any cover_* file no radio references.
+    // Uploading a new cover for a radio replaces the old one on save; without this sweep the
+    // replaced covers would pile up forever.
+    try {
+      const used = new Set();
+      for (const r of saved.radios || []) {
+        if (typeof r?.cover === "string" && /^cover_\d+\.(png|jpe?g|webp)$/i.test(r.cover)) used.add(r.cover);
+        for (const s of r.sources || []) if (typeof s?.cover === "string") used.add(s.cover);
+      }
+      for (const entry of Deno.readDirSync(DATA)) {
+        if (entry.isFile && /^cover_\d+\.(png|jpe?g|webp)$/i.test(entry.name) && !used.has(entry.name))
+          try { Deno.removeSync(DATA + "\\" + entry.name); } catch {}
+      }
+    } catch {}
     return send(200, JSON.stringify({ ok: true }));
   }
   if (url.pathname === "/api/sources") {

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "radios": [
+    {
+      "id": "default",
+      "name": "bilibili",
+      "shuffle": true,
+      "allow_long": false,
+      "sources": [
+        { "name": "音乐", "url": "https://www.bilibili.com/medialist/detail/ml<示例收藏夹>" }
+      ],
+      "songs": [
+        { "id": "BV1<示例>", "title": "示例歌曲 1", "duration": 192 },
+        { "id": "BV1<示例>", "title": "示例歌曲 2", "duration": 113 }
+      ]
+    },
+    {
+      "id": "radio<示例>",
+      "name": "gura",
+      "shuffle": true,
+      "allow_long": true,
+      "sources": [
+        { "name": "gura", "url": "https://www.bilibili.com/medialist/detail/ml<示例收藏夹2>" }
+      ],
+      "songs": [],
+      "cover": "cover_<示例>.png"
+    }
+  ]
+}

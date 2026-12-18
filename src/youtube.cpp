@@ -860,6 +860,11 @@ void yt_start(LogFn log, const YtConfig& cfg, std::vector<std::string> urls, std
     g_quit = false;
     g_started = true;
     g_setup = std::thread(setup, std::move(urls), std::move(allow_long), std::move(on_list));
+    // CN: sweep any leftovers of a crashed previous run (.part/.ytdl/.temp) right away. The
+    // cacher thread only prunes on demand, so without this a crash leftover would sit in cache\
+    // until the first successful download of this session.
+    { std::lock_guard<std::mutex> lk(g_mu); g_prune = true; }
+    g_cv.notify_one();
 }
 
 bool yt_started() { return g_started; }

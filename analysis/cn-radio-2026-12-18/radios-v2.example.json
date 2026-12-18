@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "station": "bilibili",
+  "radios": [
+    {
+      "id": "bilibili",
+      "name": "bilibili",
+      "cover": "",
+      "shuffle": true,
+      "allow_long": false,
+      "sources": [
+        { "name": "音乐", "url": "https://www.bilibili.com/medialist/detail/ml<示例收藏夹>" }
+      ],
+      "songs": [
+        { "id": "BV1<示例>", "title": "示例歌曲", "duration": 120 }
+      ]
+    },
+    {
+      "id": "gura",
+      "name": "gura",
+      "cover": "cover_gura.png",
+      "shuffle": true,
+      "allow_long": true,
+      "sources": [],
+      "songs": []
+    }
+  ]
+}
