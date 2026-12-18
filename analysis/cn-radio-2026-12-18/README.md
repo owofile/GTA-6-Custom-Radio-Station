@@ -3,7 +3,12 @@
 ## 背景
 
 本轮开发（git 分支 `cn`）：复合电台（顶层 `station` + 可切换歌单 `radios[]`）、
-弹窗封面偏色修复（BUG A）、radio-tool UI 重设计。本目录保存其中两个关键验证产物。
+弹窗封面偏色修复（BUG A）、radio-tool UI 重设计。本目录保存关键验证产物与复盘：
+
+- [UI-PLAYLIST-CARD-FIX.md](UI-PLAYLIST-CARD-FIX.md) —— 歌单卡重设计（方向 A→C）复盘，
+  含"渐变背景五颜六色撕裂线"根因（unsigned 减法下溢）与修复、方向演进决策、实现要点、经验教训。
+- [customradio-fork-plan.md](customradio-fork-plan.md) —— fork 改造方案。
+- [radios_test_main.cpp](radios_test_main.cpp) + [radios_run.log](radios_run.log) —— 复合电台回归夹具与运行日志。
 
 ## covercheck.ps1 —— BUG A 根因复现器
 
