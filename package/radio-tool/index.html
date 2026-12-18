@@ -68,7 +68,7 @@
         <div style="flex:1">
           <input type="file" id="coverfile" accept="image/*" hidden>
           <button onclick="document.getElementById('coverfile').click()">上传封面</button>
-          <div class="muted" id="coverfile">未上传（阶段2 生效）</div>
+          <div class="muted" id="coverhint">使用默认 logo.png（阶段2 每电台封面生效）</div>
         </div>
       </div>
       <h2>播放</h2>
@@ -152,7 +152,11 @@ function renderEdit() {
   document.getElementById("shuffle").checked = !!r.shuffle;
   document.getElementById("allow_long").checked = !!r.allow_long;
   const cb = document.getElementById("coverbox");
-  cb.innerHTML = r.cover ? `<img src="/api/cover/${encodeURIComponent(r.cover)}" onerror="this.parentNode.textContent='无封面'">` : "无封面";
+  // An empty cover means "use the global logo.png", so preview that (the same file the wheel shows).
+  const src = r.cover ? ("/api/cover/" + encodeURIComponent(r.cover)) : "/api/cover/logo.png";
+  cb.innerHTML = `<img src="${src}" onerror="this.parentNode.textContent='无封面'">`;
+  const hint = document.getElementById("coverhint");
+  if (hint) hint.textContent = r.cover ? "已上传（阶段2 生效）" : "使用默认 logo.png（阶段2 每电台封面生效）";
 }
 
 function renderSources() {
