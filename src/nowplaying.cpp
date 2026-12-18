@@ -62,23 +62,21 @@ constexpr int kTextX = kMargin + kCover + 14;
 constexpr int kTextW = kImgW - kTextX - kMargin;
 constexpr unsigned long long kFadeInMs = 180, kHoldMs = 3000, kFadeOutMs = 550;
 
-// CN edition: the playlist card is an "ON AIR" radio plaque, a purple glass plate that shares the
-// in-game radio menu palette (docs/CN-RADIO-UI-REDESIGN.md, direction A). 1x design pixels, baked at
-// 2x for crispness (1120x320 < the 2048 texture limit) and drawn scaled back down.
-constexpr int kPlW = 560, kPlH = 160;               // PNG canvas (1x; 2x = 1120x320)
-constexpr int kPlBodyX = 20, kPlBodyY = 16;         // card body top-left on the canvas
-constexpr int kPlBodyW = 520, kPlBodyH = 120;
-constexpr int kPlBar = 8;                           // neon signal-bar width (left)
-constexpr int kPlCover = 88;                        // cover edge
-constexpr int kPlCoverX = kPlBodyX + kPlBar;        // cover left = flush against the bar (bleeds)
-constexpr int kPlCoverY = kPlBodyY + (kPlBodyH - kPlCover) / 2;   // 32
-constexpr int kPlTextX = kPlCoverX + kPlCover + 20; // 136; text starts right of the cover
-constexpr int kPlRadiusL = 8, kPlRadiusR = 22;      // asymmetric corners (left small, right big)
-constexpr float kPlAlpha = 224.f / 255.f;           // card body opacity (88%)
-constexpr float kPlShadowAlpha = 88.f / 255.f;      // drop-shadow peak (0.35 x 255)
-// The radio menu palette (menu_theme.hpp) as literal stops: #915187 -> #5F3C67 -> #503359 -> #432B4F.
-constexpr unsigned kPlGrad[] = {0x915187ff, 0x5f3c67ff, 0x503359ff, 0x432b4fff};
-constexpr unsigned kPlAccent = 0xfd8ab4ff;          // neon pink (eyebrow, signal bar)
+// CN edition: the playlist card is an Apple-style dark glass plaque (docs/CN-RADIO-UI-REDESIGN.md,
+// direction C): a square glass tile with a rounded cover on top and the playlist name centred below.
+// 1x design pixels, baked at 2x for crispness (496x496 < the 2048 texture limit) and drawn scaled
+// back down.
+constexpr int kPlW = 248, kPlH = 248;               // canvas 1x (card + outer margin for the shadow)
+constexpr int kPlBodyX = 24, kPlBodyY = 24;         // card body top-left on the canvas
+constexpr int kPlBodyW = 200, kPlBodyH = 200;       // square card
+constexpr int kPlCover = 152;                       // cover edge (rounded, fills the card's top)
+constexpr int kPlCoverX = kPlBodyX + 24;            // 48; centred horizontally
+constexpr int kPlCoverY = kPlBodyY + 16;            // 40; 16px top padding
+constexpr int kPlRadius = 20, kPlCoverR = 14;       // card / cover corner radius
+constexpr float kPlAlpha = 184.f / 255.f;           // glass body opacity (0.72)
+constexpr float kPlShadowAlpha = 72.f / 255.f;      // drop-shadow peak
+// Near-black vertical glass gradient, RGB only (alpha via kPlAlpha); Apple control-centre vibe.
+constexpr unsigned kPlGrad[] = {0x26262c, 0x1a1a20};
 
 std::wstring widen(const std::string& s)
 {
@@ -391,30 +389,6 @@ void box_blur_y(std::vector<float>& a, int W, int H, int r)
     a.swap(b);
 }
 
-// GDI has no letter-spacing; draw the eyebrow one glyph at a time, advancing by the glyph advance
-// plus a fixed tracking amount.
-void tracked_text(HDC dc, int x, int y, const std::wstring& s, int tracking,
-                  const wchar_t* face, int size_px, int weight, COLORREF color)
-{
-    HFONT f = CreateFontW(-size_px, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
-                          DEFAULT_PITCH, face);
-    if (!f) return;
-    HGDIOBJ of = SelectObject(dc, f);
-    SetTextColor(dc, color);
-    SetBkMode(dc, TRANSPARENT);
-    int cx = x;
-    for (wchar_t ch : s) {
-        wchar_t t[2] = {ch, 0};
-        TextOutW(dc, cx, y, t, 1);
-        SIZE sz{};
-        GetTextExtentPoint32W(dc, t, 1, &sz);
-        cx += sz.cx + tracking;
-    }
-    SelectObject(dc, of);
-    DeleteObject(f);
-}
-
 // The wheel's MOTION_DURATION_XFAST + CUSTOM_BEZIER_040_000_059_100 curve (same as WheelFade::ease
 // in overlay.hpp; copied here so the card does not depend on the overlay namespace layout).
 static float playlist_ease(float x)
@@ -429,6 +403,15 @@ static float playlist_ease(float x)
     }
     const float t = (lo + hi) * .5f;
     return t * t * (3 - 2 * t);
+}
+
+// Interpolate one 8-bit channel between two palette stops, k in [0,1]. The subtraction must be
+// signed: every kPlGrad channel decreases across stops, and an unsigned difference underflows to
+// ~2^32, producing garbage palette rows (the "colourful tearing" the CN playlist card showed).
+static unsigned mix_ch(unsigned lo, unsigned hi, float k)
+{
+    const int a = (int)(lo & 255), b = (int)(hi & 255);
+    return (unsigned)(a + (b - a) * k + .5f);
 }
 
 // Bake the 2x BGRA card: purple gradient glass plate + neon signal bar + bleeding cover + tracked
@@ -460,93 +443,59 @@ std::vector<uint8_t> render_playlist_card(const std::vector<uint8_t>* cover, con
 
     const int bx0 = kPlBodyX * 2, by0 = kPlBodyY * 2;
     const int bx1 = (kPlBodyX + kPlBodyW) * 2, by1 = (kPlBodyY + kPlBodyH) * 2;
-    const float rL = (float)kPlRadiusL * 2, rR = (float)kPlRadiusR * 2;
+    const float r = (float)kPlRadius * 2;
+    std::vector<float> cover_alpha((size_t)W * H, 0.f);   // rounded-cover opacity (0..1)
 
-    // 1) Vertical gradient (radio menu palette, top -> bottom, 4 stops).
+    // 1) Dark glass gradient (top #26262C -> bottom #1A1A20); alpha handled in the final pass.
     for (int y = by0; y < by1; ++y) {
         const float t = float(y - by0) / float(by1 - 1 - by0);
-        unsigned c;
-        if (t < .5f) {
-            const float e = t * 2;
-            const float k = e * e * (3 - 2 * e);   // smoothstep between stops
-            const unsigned a = kPlGrad[0], b = kPlGrad[1];
-            c = 0xff | ((unsigned)(((a >> 24) & 255) + (((b >> 24) & 255) - ((a >> 24) & 255)) * k + .5f) << 24)
-                     | ((unsigned)(((a >> 16) & 255) + (((b >> 16) & 255) - ((a >> 16) & 255)) * k + .5f) << 16)
-                     | ((unsigned)(((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * k + .5f) << 8);
-        } else if (t < .75f) {
-            const float e = (t - .5f) * 4;
-            const float k = e * e * (3 - 2 * e);
-            const unsigned a = kPlGrad[1], b = kPlGrad[2];
-            c = 0xff | ((unsigned)(((a >> 24) & 255) + (((b >> 24) & 255) - ((a >> 24) & 255)) * k + .5f) << 24)
-                     | ((unsigned)(((a >> 16) & 255) + (((b >> 16) & 255) - ((a >> 16) & 255)) * k + .5f) << 16)
-                     | ((unsigned)(((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * k + .5f) << 8);
-        } else {
-            const float e = (t - .75f) * 4;
-            const float k = e * e * (3 - 2 * e);
-            const unsigned a = kPlGrad[2], b = kPlGrad[3];
-            c = 0xff | ((unsigned)(((a >> 24) & 255) + (((b >> 24) & 255) - ((a >> 24) & 255)) * k + .5f) << 24)
-                     | ((unsigned)(((a >> 16) & 255) + (((b >> 16) & 255) - ((a >> 16) & 255)) * k + .5f) << 16)
-                     | ((unsigned)(((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * k + .5f) << 8);
-        }
-        const uint8_t r = (c >> 24) & 255, g = (c >> 16) & 255, b = (c >> 8) & 255;
+        const uint8_t R = (uint8_t)mix_ch(kPlGrad[0] >> 24, kPlGrad[1] >> 24, t);
+        const uint8_t G = (uint8_t)mix_ch(kPlGrad[0] >> 16, kPlGrad[1] >> 16, t);
+        const uint8_t B = (uint8_t)mix_ch(kPlGrad[0] >> 8,  kPlGrad[1] >> 8,  t);
         for (int x = bx0; x < bx1; ++x) {
             uint8_t* d = p + ((size_t)y * W + x) * 4;
-            d[0] = b; d[1] = g; d[2] = r; d[3] = 255;
+            d[0] = B; d[1] = G; d[2] = R; d[3] = 255;
         }
     }
 
-    // 2) Neon signal bar, full body height, flush with the left corners.
-    const uint8_t ar = (kPlAccent >> 24) & 255, ag = (kPlAccent >> 16) & 255, ab = (kPlAccent >> 8) & 255;
-    for (int y = by0; y < by1; ++y)
-        for (int x = bx0; x < bx0 + kPlBar * 2; ++x) {
-            uint8_t* d = p + ((size_t)y * W + x) * 4;
-            d[0] = ab; d[1] = ag; d[2] = ar; d[3] = 255;
-        }
+    // 2) Cover, rounded, centred in the upper part of the card. composite_cover alpha-blends the
+    //    cover onto the glass and writes its alpha as 255; the rounded shape and full opacity are
+    //    applied by cover_mask in the final pass so it clips its corners and reads as a real image.
+    const bool has_cover = cover && !cover->empty();
+    if (has_cover)
+        composite_cover(p + ((size_t)kPlCoverY * 2 * W + kPlCoverX * 2) * 4,
+                        kPlCover * 2, kPlCover * 2, W, *cover);
+    const float rc = (float)kPlCoverR * 2;
+    std::vector<float> cover_mask, cover_inner;
+    rounded_rect_mask(cover_mask, W, H, kPlCoverX * 2, kPlCoverY * 2,
+                      (kPlCoverX + kPlCover) * 2, (kPlCoverY + kPlCover) * 2, rc, rc);
+    rounded_rect_mask(cover_inner, W, H, kPlCoverX * 2 + 2, kPlCoverY * 2 + 2,
+                      (kPlCoverX + kPlCover) * 2 - 2, (kPlCoverY + kPlCover) * 2 - 2,
+                      std::max(rc - 2, 0.f), std::max(rc - 2, 0.f));
 
-    // 3) Cover, bleeding off the bar (composite_cover already trades R/B for the BGRA DIB).
-    if (cover && !cover->empty()) {
-        const int cx = kPlCoverX * 2, cy = kPlCoverY * 2;
-        composite_cover(p + ((size_t)cy * W + cx) * 4, kPlCover * 2, kPlCover * 2, W, *cover);
-        // 1px white inner border (alpha 31/255) around the cover's straight edges.
-        const int cb = 2;   // 2x of a 1px border
-        for (int y = cy; y < cy + kPlCover * 2; ++y)
-            for (int x = cx; x < cx + kPlCover * 2; ++x) {
-                const bool edge = y < cy + cb || y >= cy + kPlCover * 2 - cb ||
-                                  x < cx + cb || x >= cx + kPlCover * 2 - cb;
-                if (edge) {
-                    uint8_t* d = p + ((size_t)y * W + x) * 4;
-                    const float e = 31.f / 255.f;
-                    d[0] = uint8_t(d[0] + (255 - d[0]) * e);
-                    d[1] = uint8_t(d[1] + (255 - d[1]) * e);
-                    d[2] = uint8_t(d[2] + (255 - d[2]) * e);
-                }
-            }
-    }
-
-    // 4) Text: tracked "ON AIR" eyebrow (neon pink) + the playlist name (white).
+    // 3) Playlist name, white, centred in the strip between the cover and the card's bottom edge.
     SetBkMode(dc, TRANSPARENT);
-    tracked_text(dc, kPlTextX * 2, by0 + 36, L"ON AIR", 5, L"Segoe UI Semibold", 24, FW_SEMIBOLD,
-                 RGB(ar, ag, ab));
     {
-        HFONT f = CreateFontW(-60, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        HFONT f = CreateFontW(-44, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
                               DEFAULT_PITCH, L"Microsoft YaHei");
         if (f) {
             HGDIOBJ of = SelectObject(dc, f);
             SetTextColor(dc, RGB(255, 255, 255));
-            RECT r{kPlTextX * 2, by0 + 92, bx1 - 48, by1 - 28};
-            DrawTextW(dc, name.c_str(), -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            RECT r{bx0 + 32, (kPlCoverY + kPlCover) * 2, bx1 - 32, by1 - 12};
+            DrawTextW(dc, name.c_str(), -1, &r,
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             SelectObject(dc, of);
             DeleteObject(f);
         }
     }
 
-    // 5) Alpha: asymmetric rounded rect (the glass body) + drop shadow (a cutout shifted down 10px,
-    // blurred 3 passes, peak 88) composited by max. The shadow is black and only outside the body.
+    // 4) Alpha: symmetric rounded rect (the glass body) + a drop shadow (a cutout shifted down,
+    //    blurred 3 passes) composited by max. The cover is opaque inside its rounded shape.
     std::vector<float> card_mask, inner_mask;
-    rounded_rect_mask(card_mask, W, H, bx0, by0, bx1, by1, rL, rR);
+    rounded_rect_mask(card_mask, W, H, bx0, by0, bx1, by1, r, r);
     rounded_rect_mask(inner_mask, W, H, bx0 + 2, by0 + 2, bx1 - 2, by1 - 2,
-                      std::max(rL - 2, 0.f), std::max(rR - 2, 0.f));
+                      std::max(r - 2, 0.f), std::max(r - 2, 0.f));
     std::vector<float> cutout((size_t)W * H, 0.f);
     for (int y = 0; y < H; ++y) {
         const int sy = y - 10;   // shadow shifted down 5px @1x = 10px @2x
@@ -562,13 +511,24 @@ std::vector<uint8_t> render_playlist_card(const std::vector<uint8_t>* cover, con
         uint8_t* d = p + (size_t)i * 4;
         const float ca = card_mask[i] * kPlAlpha;
         const float sa = cutout[i] * kPlShadowAlpha;
-        const float a = std::max(ca, sa);
+        float a = std::max(ca, sa);
         // 1px white inset border where the body mask is on but the 2px-shrunk mask is off.
         if (ca > 0.f && card_mask[i] > inner_mask[i] + 1e-4f) {
             const float e = std::clamp((card_mask[i] - inner_mask[i]) / std::max(card_mask[i], 1e-4f), 0.f, 1.f) * (26.f / 255.f);
             d[0] = uint8_t(d[0] + (255 - d[0]) * e);
             d[1] = uint8_t(d[1] + (255 - d[1]) * e);
             d[2] = uint8_t(d[2] + (255 - d[2]) * e);
+        }
+        // The cover: fully opaque inside its rounded shape, with a subtle 1px border so it reads
+        // against the dark glass.
+        if (has_cover && cover_mask[i] > 0.f) {
+            a = std::max(a, cover_mask[i]);
+            if (cover_mask[i] > cover_inner[i] + 1e-4f) {
+                const float e = std::clamp((cover_mask[i] - cover_inner[i]) / std::max(cover_mask[i], 1e-4f), 0.f, 1.f) * (44.f / 255.f);
+                d[0] = uint8_t(d[0] + (255 - d[0]) * e);
+                d[1] = uint8_t(d[1] + (255 - d[1]) * e);
+                d[2] = uint8_t(d[2] + (255 - d[2]) * e);
+            }
         }
         if (ca <= 0.f) { d[0] = 0; d[1] = 0; d[2] = 0; }   // shadow zone: black
         d[3] = uint8_t(std::clamp(a, 0.f, 1.f) * 255.f + .5f);
@@ -830,8 +790,9 @@ void nowplaying_playlist_draw(const UiBridge* b, float win_w, float win_h, bool 
     const float w = kPlW * scale, h = kPlH * scale;
     // Top-left: the bottom-left column is the map / GPS / controls box and the bottom-right the
     // vehicle stats, so top-left is the one free corner. (The song popup mirrors at top-right.)
-    // The canvas has 20/16 transparent margins, so the card body lands at (24,24); slide in from the left.
-    const float x = (4.f - (1.f - k) * 16.f) * scale, y = 8.f * scale;
+    // The canvas has 24/24 transparent margins, so the card body lands at (32,34) on a 1280w screen;
+    // slide in from the left.
+    const float x = (8.f - (1.f - k) * 16.f) * scale, y = 10.f * scale;
     char name[64];
     std::snprintf(name, sizeof(name), "playlist_%u.png", seq);
     b->draw_image(b->ctx, name, x, y, w, h, 1.f, 1.f, 1.f, k);
