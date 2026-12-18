@@ -59,12 +59,15 @@ static std::vector<Radio> from_youtube(const std::wstring& yt_txt_path, const st
 }
 
 bool load_radios(const std::wstring& json_path, const std::wstring& yt_txt_path,
-                 const std::wstring& default_name, std::vector<Radio>& out, std::string* err)
+                 const std::wstring& default_name, std::vector<Radio>& out,
+                 std::wstring* station_name, std::string* err)
 {
     out.clear();
+    if (station_name) station_name->clear();
     std::ifstream f(json_path, std::ios::binary);
     if (!f) {   // no radios.json yet: one default radio from youtube.txt
         out = from_youtube(yt_txt_path, default_name);
+        if (station_name && !out.empty()) *station_name = out[0].name;
         return true;
     }
     std::string body((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -78,6 +81,14 @@ bool load_radios(const std::wstring& json_path, const std::wstring& yt_txt_path,
     if (!radios || radios->kind != fm::json::Json::Arr) {
         if (err) *err = "radios.json has no \"radios\" array";
         return false;
+    }
+    // CN edition: the top-level station name (the radio's wheel cell). A v1 file has no "station":
+    // fall back to the first playlist's name, then to default_name.
+    if (station_name) {
+        *station_name = widen(root.s("station"));
+        if (station_name->empty() && !radios->arr.empty() && radios->arr[0].kind == fm::json::Json::Obj)
+            *station_name = widen(radios->arr[0].s("name"));
+        if (station_name->empty()) *station_name = default_name;
     }
     for (const fm::json::Json& r : radios->arr) {
         if (r.kind != fm::json::Json::Obj) continue;
@@ -112,7 +123,10 @@ bool load_radios(const std::wstring& json_path, const std::wstring& yt_txt_path,
         if (rad.name.empty()) rad.name = widen(rad.id);
         out.push_back(std::move(rad));
     }
-    if (out.empty()) out = from_youtube(yt_txt_path, default_name);   // an empty list: fall back
+    if (out.empty()) {
+        out = from_youtube(yt_txt_path, default_name);   // an empty list: fall back
+        if (station_name && station_name->empty() && !out.empty()) *station_name = out[0].name;
+    }
     return true;
 }
 

@@ -15,18 +15,21 @@ GTA6 电台扩展的**中文定制版**：把 bilibili / 网易云音乐作为�
 
 1. 装好（见 [设置说明书](docs/CN-RADIO-MANUAL.md)）。
 2. 双击 **`radio-tool.cmd`**（仓库根）→ 浏览器打开电台管理界面 → **"列出我的收藏夹"直接看到你所有
-   B站收藏夹名字**（不用手输 id）→ 点"看歌曲"把歌列出来 → 逐首"+"加入 / "整夹加为来源" / 拖到左侧电台
+   B站收藏夹名字**（不用手输 id）→ 点"看歌曲"把歌列出来 → 逐首"+"加入 / "整夹加为来源" / 拖到左侧歌单
    → 填名字、上传封面 → **保存**。
-3. **完全重启游戏**，wheel 上出现新电台（每电台一格，切电台 = 切曲库）。
+3. **完全重启游戏**，wheel 上出现一个电台（`station` 名），**按 X**（列表打开时）在歌单间切换
+   （如 bilibili ↔ gura），左上角卡片实时显示当前歌单封面和名字。
 
 ![电台管理工具界面](docs/images/radio-tool.png)
 
-*电台管理工具界面：左侧电台列表（可拖放），中间编辑（名称 / 封面 / 随机 / 时长豁免 + 来源与歌曲两个独立列表），右侧曲库浏览器（列出我的收藏夹，点"看歌曲"展开歌曲列表，每首可加、>6 分钟标注将被跳过）。*
+*电台管理工具界面：左侧歌单列表（可拖放），中间编辑（名称 / 封面 / 随机 / 时长豁免 + 来源与歌曲两个独立列表），右侧曲库浏览器（列出我的收藏夹，点"看歌曲"展开歌曲列表，每首可加、>6 分钟标注将被跳过）。*
 
 ## 功能
 
-- **多电台**：`radios.json` + 外部 HTML 工具（`radio-tool.cmd`，本地 Deno 服务）。每电台独立
-  名字 / 来源 / 封面 / 播放模式 / 时长豁免；wheel 上每电台一格。详见 [CN-RADIO-RADIOS.md](docs/CN-RADIO-RADIOS.md)。
+- **复合电台**：`radios.json` + 外部 HTML 工具（`radio-tool.cmd`，本地 Deno 服务）。wheel 上一个电台
+  （`station` 名）+ 里面 N 个歌单，每歌单独立名字 / 来源 / 封面 / 播放模式 / 时长豁免；**X 键（列表打开时）
+  在歌单间切换**。详见 [CN-RADIO-RADIOS.md](docs/CN-RADIO-RADIOS.md) 与
+  [CN-RADIO-PLAYLISTS.md](docs/CN-RADIO-PLAYLISTS.md)（实现 + 排障经验）。
 - **来源展开**：工具里每个来源点"歌单"可列出里面的歌曲（标题 + 时长），超过 6 分钟的标注"将被跳过"。
 - **电台源**：bilibili + 网易云（yt-dlp 下载）；默认电台名 `bilibili`。
 - **切歌弹窗**：右上角封面 + 中文歌名 + 上传者，几秒淡出。B站走 view API 取真实标题/封面，中文用 GDI
@@ -35,7 +38,7 @@ GTA6 电台扩展的**中文定制版**：把 bilibili / 网易云音乐作为�
 - **长视频流式**：任何 >6 分钟的歌/视频不下载整段，管道流式喂 ffmpeg（即点即播、缓冲 ~1MB、放完即弃、不占缓存、无需删除），缓存/预载自动跳过。
 - **缓存不塞满**：上限 `youtube_cache_mb`（本机 512MB），`.part` 下载残留自动清，超限 LRU 清理。
 - **cookies.txt**：B站私密收藏夹/高音质、网易云无损。
-- **中文文档**：[设置说明书](docs/CN-RADIO-MANUAL.md) · [给 AI 的快速添加电台指南](docs/CN-RADIO-AI-GUIDE.md) · [架构](docs/CN-RADIO-ARCHITECTURE.md) · [多电台](docs/CN-RADIO-RADIOS.md)。
+- **中文文档**：[设置说明书](docs/CN-RADIO-MANUAL.md) · [给 AI 的快速添加电台指南](docs/CN-RADIO-AI-GUIDE.md) · [架构](docs/CN-RADIO-ARCHITECTURE.md) · [复合电台](docs/CN-RADIO-RADIOS.md) · [复合电台实现与排障](docs/CN-RADIO-PLAYLISTS.md)。
 
 上游英文说明（安装、控制、设置、HUD、兼容性）见下方正文。
 

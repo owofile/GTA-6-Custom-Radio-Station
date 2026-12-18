@@ -3,130 +3,449 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Radio Tool - 电台管理</title>
+<meta name="color-scheme" content="dark">
+<title>Custom Radio · 歌单管理</title>
 <style>
-  :root { --bg:#14141c; --panel:#1d1d2b; --line:#2c2c40; --text:#e8e8f0; --dim:#8a8aa0; --acc:#6f7cff; --warn:#c9a35a; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:system-ui,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
-  .wrap { display:grid; grid-template-columns:240px minmax(0,1fr) 380px; gap:16px; padding:16px; height:100vh; }
-  .col { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; overflow:auto; }
-  h1 { font-size:16px; margin:0 0 12px; }
-  h2 { font-size:13px; margin:14px 0 8px; color:var(--dim); font-weight:600; }
-  .radio { padding:8px 10px; border-radius:7px; cursor:pointer; margin-bottom:4px; border:1px solid transparent; }
-  .radio:hover { background:#24243a; }
-  .radio.sel { background:#2a2a4a; border-color:var(--acc); }
-  .radio .n { font-weight:600; }
-  .radio .c { font-size:12px; color:var(--dim); }
-  button { background:#2a2a4a; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:7px 12px; cursor:pointer; font-size:13px; }
-  button:hover { border-color:var(--acc); }
-  button.acc { background:var(--acc); border-color:var(--acc); color:#fff; }
-  button.danger { background:#4a2a2a; border-color:#6a3a3a; }
-  button.mini { padding:2px 8px; font-size:12px; }
-  input[type=text] { width:100%; background:#14141c; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:7px 10px; font-size:13px; }
-  .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
-  .row input { flex:1; }
-  .src { display:flex; gap:8px; align-items:center; padding:6px 8px; border:1px solid var(--line); border-radius:7px; margin-bottom:5px; background:#14141c; }
-  .src .s { flex:1; min-width:0; }
-  .src .s .t { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .src .s .u { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .src button { padding:4px 8px; font-size:12px; }
-  .songs { padding:4px 8px; margin-bottom:6px; border:1px solid var(--line); border-radius:7px; background:#14141c; max-height:220px; overflow:auto; }
-  .song { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:3px 2px; font-size:12px; border-bottom:1px solid #20202e; }
-  .song .t { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .song .m { color:var(--dim); white-space:nowrap; }
-  .song.skip { color:#8a5a5a; }
-  .song.skip .m { color:#8a5a5a; }
-  .lbl { display:flex; gap:6px; align-items:center; margin:6px 0; color:var(--dim); cursor:pointer; }
-  .lbl input { accent-color:var(--acc); }
-  .coverbox { width:88px; height:88px; border:1px dashed var(--line); border-radius:8px; display:flex; align-items:center; justify-content:center; overflow:hidden; color:var(--dim); font-size:12px; background:#14141c; }
-  .coverbox img { width:100%; height:100%; object-fit:cover; }
-  .muted { color:var(--dim); font-size:12px; }
-  .warn { color:var(--warn); font-size:12px; line-height:1.6; }
-  .tag { display:inline-block; background:#24243a; border:1px solid var(--line); border-radius:6px; padding:3px 7px; font-size:12px; margin:2px 3px 2px 0; cursor:pointer; }
-  .tag:hover { border-color:var(--acc); }
-  .savebar { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); display:flex; gap:10px; align-items:center; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:8px 14px; box-shadow:0 4px 18px #0008; }
-  #status { font-size:12px; color:var(--dim); }
-  .topbar { display:flex; gap:8px; align-items:center; justify-content:space-between; }
-  .dropzone { border:1px dashed transparent; border-radius:7px; transition:border-color .12s; }
-  .dropzone.over { border-color:var(--acc); }
+/* ============================================================================================
+   Apple-flavoured dark UI: aurora backdrop, translucent "vibrancy" panels, SF Pro stack,
+   squircle cards, iOS switches, spring-ish easing. All data wiring is unchanged: the page only
+   ever talks to /api/radios, /api/sources, /api/cover, /api/bili/*, /api/source/songs.
+   ============================================================================================ */
+:root{
+  --bg:#06060a;
+  --panel:rgba(28,28,34,.55);
+  --panel-2:rgba(28,28,34,.42);
+  --inset:rgba(255,255,255,.045);
+  --inset-2:rgba(255,255,255,.075);
+  --line:rgba(255,255,255,.085);
+  --line-2:rgba(255,255,255,.17);
+  --text:#f5f5f7;
+  --dim:rgba(235,235,245,.55);
+  --dim2:rgba(235,235,245,.33);
+  --blue:#0a84ff; --indigo:#5e5ce6; --purple:#bf5af2; --pink:#ff375f; --green:#30d158; --amber:#ff9f0a;
+  --grad:linear-gradient(135deg,#0a84ff 0%,#5e5ce6 52%,#bf5af2 100%);
+  --grad-soft:linear-gradient(135deg,rgba(10,132,255,.22),rgba(191,90,242,.15));
+  --r-lg:26px; --r-md:16px; --r-sm:12px;
+  --ease:cubic-bezier(.32,.72,0,1);
+  --sh-card:0 24px 60px -20px rgba(0,0,0,.85), inset 0 1px 0 rgba(255,255,255,.09);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Helvetica Neue","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  font-size:14px; line-height:1.45; letter-spacing:-.011em;
+  color:var(--text); background:var(--bg);
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+  overflow:hidden;
+}
+::selection{background:rgba(10,132,255,.35)}
+
+/* ---- aurora backdrop ----------------------------------------------------------------------- */
+.aurora{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:
+  radial-gradient(120% 90% at 50% -10%,#101018 0%,#06060a 60%,#040407 100%)}
+.aurora b{position:absolute;display:block;border-radius:50%;filter:blur(110px);opacity:.36}
+.aurora .a{width:62vw;height:62vw;left:-16vw;top:-26vw;background:radial-gradient(circle,#1552d8,transparent 66%);animation:drift1 38s ease-in-out infinite alternate}
+.aurora .b{width:54vw;height:54vw;right:-18vw;top:-12vw;background:radial-gradient(circle,#7b2ff7,transparent 66%);animation:drift2 45s ease-in-out infinite alternate}
+.aurora .c{width:50vw;height:50vw;left:24vw;bottom:-30vw;background:radial-gradient(circle,#067d97,transparent 68%);animation:drift3 52s ease-in-out infinite alternate}
+@keyframes drift1{to{transform:translate3d(8vw,6vh,0) scale(1.12)}}
+@keyframes drift2{to{transform:translate3d(-9vw,10vh,0) scale(1.08)}}
+@keyframes drift3{to{transform:translate3d(6vw,-8vh,0) scale(1.15)}}
+
+/* ---- shell --------------------------------------------------------------------------------- */
+.app{position:relative;z-index:1;display:flex;flex-direction:column;height:100vh}
+
+.titlebar{
+  flex:none;display:flex;align-items:center;gap:20px;
+  padding:14px 22px;
+  background:rgba(18,18,24,.5);backdrop-filter:blur(34px) saturate(190%);-webkit-backdrop-filter:blur(34px) saturate(190%);
+  border-bottom:1px solid var(--line);
+}
+.brand{display:flex;align-items:center;gap:12px;flex:none}
+.brand-mark{
+  width:38px;height:38px;border-radius:12px;display:grid;place-items:center;flex:none;
+  background:var(--grad);box-shadow:0 8px 22px -8px rgba(94,92,230,.85), inset 0 1px 0 rgba(255,255,255,.35);
+}
+.brand-mark svg{width:21px;height:21px;stroke:#fff;fill:none;stroke-width:1.9;stroke-linecap:round}
+.brand-text{display:flex;flex-direction:column;line-height:1.15}
+.brand-text strong{font-size:15px;font-weight:640;letter-spacing:-.02em}
+.brand-text span{font-size:11px;color:var(--dim2);letter-spacing:.02em}
+
+.station-field{display:flex;align-items:center;gap:10px;flex:1;min-width:0;max-width:430px}
+.station-field label{font-size:11px;color:var(--dim2);letter-spacing:.08em;text-transform:uppercase;flex:none}
+.station-field input{max-width:230px}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:12px;flex:none}
+.env{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--dim2);max-width:340px}
+.env span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--dim2);flex:none;transition:background .3s var(--ease),box-shadow .3s var(--ease)}
+.dot.on{background:var(--green);box-shadow:0 0 0 4px rgba(48,209,88,.16)}
+.dot.off{background:var(--pink);box-shadow:0 0 0 4px rgba(255,55,95,.16)}
+
+.wrap{
+  flex:1;min-height:0;display:grid;grid-template-columns:272px minmax(0,1fr) 396px;gap:16px;
+  padding:18px 18px 84px;
+}
+.col{
+  min-height:0;overflow:auto;padding:18px;
+  background:var(--panel);backdrop-filter:blur(34px) saturate(190%);-webkit-backdrop-filter:blur(34px) saturate(190%);
+  border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--sh-card);
+  scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.16) transparent;
+  animation:rise .55s var(--ease) both;
+}
+.col:nth-child(2){animation-delay:.06s}
+.col:nth-child(3){animation-delay:.12s}
+@keyframes rise{from{opacity:0;transform:translateY(14px) scale(.994)}to{opacity:1;transform:none}}
+.col::-webkit-scrollbar{width:11px;height:11px}
+.col::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14);border-radius:99px;border:3.5px solid transparent;background-clip:content-box}
+.col::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.26);background-clip:content-box}
+.col::-webkit-scrollbar-track{background:transparent}
+.col.drop-live{border-color:rgba(10,132,255,.55);box-shadow:var(--sh-card),0 0 0 3px rgba(10,132,255,.22) inset}
+
+/* ---- typography ---------------------------------------------------------------------------- */
+h1{font-size:19px;font-weight:660;letter-spacing:-.025em;margin:0}
+h2,.group-title{
+  font-size:11.5px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--dim2);
+  margin:24px 0 9px;display:flex;align-items:center;gap:8px;
+}
+h2:first-child,.group-title:first-child{margin-top:0}
+.col-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.col-head h1{white-space:nowrap}
+.hint{font-size:11.5px;color:var(--dim2);line-height:1.65;margin:10px 0 0}
+.count{
+  font-size:11px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--dim);
+  background:var(--inset-2);border:1px solid var(--line);border-radius:99px;padding:1px 8px;
+}
+.warn{
+  color:#ffd7a8;font-size:12.5px;line-height:1.7;margin:0;padding:12px 14px;
+  background:rgba(255,159,10,.1);border:1px solid rgba(255,159,10,.28);border-radius:var(--r-md);
+}
+.muted{color:var(--dim2)}
+
+/* ---- controls ------------------------------------------------------------------------------ */
+input[type=text]{
+  width:100%;font:inherit;color:var(--text);
+  background:rgba(0,0,0,.3);border:1px solid var(--line);border-radius:var(--r-sm);
+  padding:10px 13px;transition:border-color .2s var(--ease),box-shadow .2s var(--ease),background .2s var(--ease);
+}
+input[type=text]::placeholder{color:var(--dim2)}
+input[type=text]:hover{border-color:var(--line-2)}
+input[type=text]:focus{outline:none;border-color:rgba(10,132,255,.8);box-shadow:0 0 0 4px rgba(10,132,255,.15);background:rgba(0,0,0,.42)}
+
+button{
+  position:relative;font:inherit;font-size:13px;font-weight:500;color:var(--text);cursor:pointer;
+  background:var(--inset-2);border:1px solid var(--line);border-radius:var(--r-sm);
+  padding:9px 15px;white-space:nowrap;
+  transition:transform .22s var(--ease),background .2s var(--ease),border-color .2s var(--ease),box-shadow .25s var(--ease),opacity .2s;
+  -webkit-tap-highlight-color:transparent;
+}
+button:hover{background:rgba(255,255,255,.12);border-color:var(--line-2)}
+button:active{transform:scale(.955)}
+button:focus-visible{outline:none;box-shadow:0 0 0 4px rgba(10,132,255,.4)}
+button:disabled{opacity:.45;pointer-events:none}
+button.accent{
+  background:var(--grad);border-color:transparent;color:#fff;
+  box-shadow:0 8px 20px -10px rgba(94,92,230,.9), inset 0 1px 0 rgba(255,255,255,.25);
+}
+button.accent:hover{transform:translateY(-1px);box-shadow:0 14px 30px -10px rgba(94,92,230,.95), inset 0 1px 0 rgba(255,255,255,.3);background:var(--grad)}
+button.accent:active{transform:translateY(0) scale(.97)}
+button.danger{background:rgba(255,69,58,.13);border-color:rgba(255,69,58,.3);color:#ff9d96}
+button.danger:hover{background:rgba(255,69,58,.22);border-color:rgba(255,69,58,.5)}
+button.sm{padding:7px 12px;font-size:12px;border-radius:10px}
+button.mini{width:28px;height:28px;padding:0;border-radius:9px;display:grid;place-items:center;font-size:16px;line-height:1;font-weight:400}
+button.icon{width:32px;height:32px;padding:0;border-radius:10px;display:grid;place-items:center}
+button.icon svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+button.spinning svg{animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.field-row{display:flex;gap:8px;align-items:center;margin-top:9px}
+.field-row input{flex:1;min-width:0}
+
+/* iOS switch */
+.opt{display:flex;align-items:center;gap:14px;padding:13px 15px}
+.opt + .opt{border-top:1px solid var(--line)}
+.opt-text{flex:1;min-width:0}
+.opt-title{font-size:13.5px;font-weight:520}
+.opt-sub{font-size:11.5px;color:var(--dim2);margin-top:2px;line-height:1.5}
+.switch{position:relative;width:51px;height:31px;flex:none}
+.switch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:2}
+.switch .track{
+  position:absolute;inset:0;border-radius:99px;background:rgba(120,120,128,.32);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);
+  transition:background .34s var(--ease);
+}
+.switch .knob{
+  position:absolute;top:2.5px;left:2.5px;width:26px;height:26px;border-radius:50%;background:#fff;
+  box-shadow:0 3px 8px rgba(0,0,0,.4),0 0 1px rgba(0,0,0,.6);
+  transition:transform .34s var(--ease);
+}
+.switch input:checked ~ .track{background:var(--grad)}
+.switch input:checked ~ .knob{transform:translateX(20px)}
+.switch input:focus-visible ~ .track{box-shadow:0 0 0 4px rgba(10,132,255,.4)}
+.switch:active .knob{width:28px}
+
+/* ---- surfaces ------------------------------------------------------------------------------ */
+.card{background:var(--inset);border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden}
+.card.pad{padding:14px}
+.row-soft{display:flex;gap:14px;align-items:flex-start;padding:14px}
+
+/* rows */
+.item{
+  position:relative;display:flex;align-items:center;gap:11px;padding:10px 12px;margin-bottom:5px;
+  border:1px solid transparent;border-radius:var(--r-md);cursor:pointer;
+  transition:background .22s var(--ease),border-color .22s var(--ease),transform .22s var(--ease),box-shadow .25s var(--ease);
+}
+.item:hover{background:var(--inset)}
+.item.sel{
+  background:var(--grad-soft);border-color:rgba(122,140,255,.42);
+  box-shadow:0 10px 26px -14px rgba(10,132,255,.9), inset 0 1px 0 rgba(255,255,255,.11);
+}
+.item.over{
+  border-color:var(--blue);background:rgba(10,132,255,.16);
+  transform:scale(1.025);box-shadow:0 0 0 3px rgba(10,132,255,.2);z-index:2;
+}
+.item .thumb{
+  width:34px;height:34px;border-radius:9px;object-fit:cover;flex:none;
+  background:var(--inset-2);border:1px solid var(--line);
+  box-shadow:0 4px 10px -4px rgba(0,0,0,.7);
+}
+.item .thumb-ph{width:34px;height:34px;border-radius:9px;flex:none;display:grid;place-items:center;background:var(--inset-2);border:1px dashed var(--line-2)}
+.item .thumb-ph svg{width:15px;height:15px;stroke:var(--dim2);fill:none;stroke-width:1.7}
+.item-body{flex:1;min-width:0}
+.item-title{font-size:13.5px;font-weight:560;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item-meta{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dim2);margin-top:3px;flex-wrap:wrap}
+.pip{
+  font-size:10px;padding:1px 6px;border-radius:6px;background:var(--inset-2);
+  border:1px solid var(--line);color:var(--dim);
+}
+.pip.on{background:rgba(10,132,255,.18);border-color:rgba(10,132,255,.34);color:#a8c8ff}
+.pip.warn{background:rgba(255,159,10,.15);border-color:rgba(255,159,10,.3);color:#ffd7a8}
+.chev{width:14px;height:14px;stroke:var(--dim2);fill:none;stroke-width:2;stroke-linecap:round;flex:none;transition:transform .3s var(--ease)}
+
+/* source / song rows */
+.src{
+  display:flex;align-items:center;gap:10px;padding:11px 13px;margin-bottom:6px;
+  background:var(--inset);border:1px solid var(--line);border-radius:var(--r-md);
+  transition:border-color .2s var(--ease),background .2s var(--ease),transform .2s var(--ease);
+}
+.src:hover{background:var(--inset-2);border-color:var(--line-2)}
+.src.draggable{cursor:grab}
+.src.draggable:active{cursor:grabbing}
+.src.dragging{opacity:.5;transform:scale(.99)}
+.src-body{flex:1;min-width:0}
+.src-title{font-size:13px;font-weight:520;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.src-url{font-size:11px;color:var(--dim2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.song-list{
+  max-height:0;overflow:hidden auto;transition:max-height .42s var(--ease),opacity .3s var(--ease),margin .3s var(--ease);
+  opacity:0;margin:0 0 6px;
+}
+.song-list.open{max-height:280px;opacity:1;margin-bottom:8px}
+.song-list-inner{
+  background:rgba(0,0,0,.28);border:1px solid var(--line);border-radius:var(--r-md);padding:6px 12px;
+}
+.song{
+  display:flex;align-items:center;gap:9px;padding:6px 0;font-size:12.5px;
+  border-bottom:1px solid rgba(255,255,255,.05);
+}
+.song:last-child{border-bottom:none}
+.song .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.song .m{color:var(--dim2);white-space:nowrap;font-variant-numeric:tabular-nums;font-size:11.5px}
+.song.skip{color:#c98a86}
+.song.skip .m{color:#c98a86}
+.song.draggable{cursor:grab}
+.song.draggable:hover{color:#fff}
+.song img.pic{width:38px;height:24px;border-radius:5px;object-fit:cover;flex:none;background:var(--inset-2);border:1px solid var(--line)}
+.stat{font-size:11.5px;color:var(--dim2);padding:7px 2px}
+
+/* cover */
+.coverbox{
+  position:relative;width:104px;height:104px;border-radius:22px;overflow:hidden;flex:none;
+  background:var(--inset);border:1px solid var(--line);
+  display:grid;place-items:center;color:var(--dim2);font-size:11.5px;
+  box-shadow:0 14px 30px -16px rgba(0,0,0,.9);
+  transition:transform .3s var(--ease),box-shadow .3s var(--ease),border-color .25s;
+}
+.coverbox:hover{transform:translateY(-2px);border-color:var(--line-2)}
+.coverbox img{width:100%;height:100%;object-fit:cover;display:block}
+.cover-side{flex:1;min-width:0;display:flex;flex-direction:column;gap:9px}
+.cover-side h2{margin:0 0 -4px}
+
+/* chips */
+.chips{display:flex;flex-wrap:wrap;gap:7px}
+.tag{
+  display:inline-flex;align-items:center;gap:6px;max-width:100%;
+  font-size:12px;padding:6px 11px;border-radius:99px;cursor:pointer;
+  background:var(--inset);border:1px solid var(--line);color:var(--dim);
+  transition:all .2s var(--ease);
+}
+.tag:hover{background:rgba(10,132,255,.14);border-color:rgba(10,132,255,.4);color:var(--text);transform:translateY(-1px)}
+.tag:active{transform:scale(.96)}
+.tag span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
+.tag .plus{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2.2;flex:none;opacity:.6}
+
+/* empty + skeleton */
+.empty{
+  padding:22px 16px;text-align:center;font-size:12px;color:var(--dim2);line-height:1.7;
+  border:1px dashed var(--line-2);border-radius:var(--r-md);background:rgba(255,255,255,.02);
+}
+.skeleton{display:flex;flex-direction:column;gap:6px}
+.skeleton i{
+  display:block;height:44px;border-radius:var(--r-md);border:1px solid var(--line);
+  background:linear-gradient(100deg,rgba(255,255,255,.04) 30%,rgba(255,255,255,.1) 50%,rgba(255,255,255,.04) 70%);
+  background-size:220% 100%;animation:shimmer 1.3s linear infinite;
+}
+@keyframes shimmer{to{background-position:-220% 0}}
+
+/* save bar + toasts */
+.savebar{
+  position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:40;
+  display:flex;align-items:center;gap:14px;padding:9px 10px 9px 20px;
+  background:rgba(26,26,32,.72);backdrop-filter:blur(34px) saturate(190%);-webkit-backdrop-filter:blur(34px) saturate(190%);
+  border:1px solid var(--line-2);border-radius:999px;
+  box-shadow:0 26px 60px -18px rgba(0,0,0,.92), inset 0 1px 0 rgba(255,255,255,.12);
+  animation:rise .6s .2s var(--ease) both;
+}
+#status{font-size:12px;color:var(--dim);white-space:nowrap;transition:opacity .3s var(--ease)}
+#status:empty::before{content:"未保存的改动会自动留在这里";color:var(--dim2)}
+#toasts{
+  position:fixed;left:50%;bottom:92px;transform:translateX(-50%);z-index:60;
+  display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;
+}
+.toast{
+  font-size:12.5px;padding:10px 18px;border-radius:14px;color:var(--text);
+  background:rgba(30,30,36,.86);backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);
+  border:1px solid var(--line-2);box-shadow:0 18px 40px -14px rgba(0,0,0,.9);
+  animation:toastIn .4s var(--ease) both;max-width:min(560px,84vw);text-align:center;
+}
+.toast.err{border-color:rgba(255,69,58,.45);background:rgba(58,26,28,.88)}
+.toast.out{animation:toastOut .32s var(--ease) forwards}
+@keyframes toastIn{from{opacity:0;transform:translateY(14px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes toastOut{to{opacity:0;transform:translateY(-8px) scale(.97)}}
+
+@media (max-width:1180px){
+  .wrap{grid-template-columns:236px minmax(0,1fr) 336px;gap:12px;padding:14px 14px 84px}
+  .env{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important}
+}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <!-- 电台列表（拖放目标：把右侧歌曲/收藏夹拖到电台上） -->
-  <div class="col">
-    <div class="topbar"><h1>电台</h1><button class="acc" onclick="addRadio()">+ 添加</button></div>
-    <div id="radios"></div>
-    <div class="muted" style="margin-top:10px">把右侧的歌曲或收藏夹直接拖到某个电台名上，即可加入。</div>
-  </div>
+<div class="aurora"><b class="a"></b><b class="b"></b><b class="c"></b></div>
 
-  <!-- 编辑电台：名称/封面/播放 + 该电台自己的来源与歌曲 -->
-  <div class="col" id="editcol">
-    <h1>编辑电台</h1>
-    <div id="edit">
-      <h2>名称</h2>
-      <input type="text" id="name" placeholder="电台名（wheel 上显示）">
-      <h2>封面</h2>
-      <div class="row">
-        <div class="coverbox" id="coverbox">无封面</div>
-        <div style="flex:1">
-          <input type="file" id="coverfile" accept="image/*" hidden>
-          <button onclick="document.getElementById('coverfile').click()">上传封面</button>
-          <div class="muted" id="coverhint">使用默认 logo.png（阶段2 每电台封面生效）</div>
+<div class="app">
+  <!-- 顶栏：电台名（wheel 那一格的名字）+ 数据目录状态 -->
+  <header class="titlebar">
+    <div class="brand">
+      <span class="brand-mark">
+        <svg viewBox="0 0 24 24"><path d="M4 9.5h16v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5z"/><path d="M8.5 21 18 5.5"/><circle cx="8.5" cy="14.5" r="2.6"/><path d="M15.5 12.5h2"/></svg>
+      </span>
+      <span class="brand-text"><strong>Custom Radio</strong><span>GTA VI · 歌单管理器</span></span>
+    </div>
+    <div class="station-field">
+      <label for="station">电台名</label>
+      <input type="text" id="station" placeholder="wheel 上显示的名字" onchange="onStation()" autocomplete="off">
+    </div>
+    <div class="tb-right">
+      <div class="env"><i class="dot" id="health"></i><span id="env">读取中…</span></div>
+      <button class="icon" onclick="reload()" title="重新读取 radios.json">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- 左：歌单列表（拖放目标） -->
+    <aside class="col">
+      <div class="col-head">
+        <h1>歌单</h1>
+        <button class="accent sm" onclick="addRadio()">新增歌单</button>
+      </div>
+      <div id="radios"></div>
+      <p class="hint">把右侧的歌曲或收藏夹直接拖到某个歌单上，即可加入。</p>
+    </aside>
+
+    <!-- 中：编辑歌单（也接受拖放） -->
+    <section class="col" id="editcol">
+      <div class="col-head">
+        <h1>编辑歌单</h1>
+        <button class="danger sm" onclick="delRadio()">删除此歌单</button>
+      </div>
+
+      <div class="card">
+        <div class="row-soft">
+          <div class="coverbox" id="coverbox">无封面</div>
+          <div class="cover-side">
+            <h2 style="margin:0">名称</h2>
+            <input type="text" id="name" placeholder="歌单名" autocomplete="off" oninput="onName()">
+            <input type="file" id="coverfile" accept="image/*" hidden>
+            <div>
+              <button class="sm" onclick="document.getElementById('coverfile').click()">上传封面</button>
+            </div>
+            <div class="hint" id="coverhint" style="margin:0">使用该歌单自己的封面（空 = 默认 logo.png）</div>
+          </div>
+        </div>
+        <div class="opt">
+          <div class="opt-text"><div class="opt-title">随机播放</div><div class="opt-sub">打乱该歌单内歌曲与来源的播放顺序</div></div>
+          <label class="switch"><input type="checkbox" id="shuffle" onchange="onOpt()"><span class="track"></span><span class="knob"></span></label>
+        </div>
+        <div class="opt">
+          <div class="opt-text"><div class="opt-title">不受 6 分钟时长限制</div><div class="opt-sub">默认超过 6 分钟的歌曲会被跳过</div></div>
+          <label class="switch"><input type="checkbox" id="allow_long"><span class="track"></span><span class="knob"></span></label>
         </div>
       </div>
-      <h2>播放</h2>
-      <label class="lbl"><input type="checkbox" id="shuffle"> 随机播放</label>
-      <label class="lbl"><input type="checkbox" id="allow_long"> 不受 6 分钟时长限制</label>
-    </div>
 
-    <h2>来源（收藏夹 / 歌单）</h2>
-    <div id="sources"></div>
-    <div class="row">
-      <input type="text" id="newurl" placeholder="收藏夹链接或歌单 URL">
-      <button class="acc" onclick="addSource()">加为来源</button>
-    </div>
-    <h2>现有来源（youtube.txt）</h2>
-    <div id="existing" class="muted"></div>
+      <h2 class="group-title">来源（收藏夹 / 歌单）<span class="count" id="src-count">0</span></h2>
+      <div id="sources"></div>
+      <div class="field-row">
+        <input type="text" id="newurl" placeholder="收藏夹链接或歌单 URL" autocomplete="off">
+        <button class="accent" onclick="addSource()">加为来源</button>
+      </div>
 
-    <h2>歌曲（单曲管理）</h2>
-    <div id="songs"></div>
-    <div class="row">
-      <input type="text" id="newsong" placeholder="BV 号，如 BV1xx411c7mD">
-      <button onclick="addSong()">加为歌曲</button>
-    </div>
-    <div class="muted">超过 6 分钟的歌曲会被跳过（除非勾"不受时长限制"）。</div>
-  </div>
+      <h2 class="group-title">现有来源（youtube.txt）</h2>
+      <div id="existing" class="chips"></div>
 
-  <!-- 曲库浏览器：我的收藏夹 + 收藏夹里的歌（独立于电台） -->
-  <div class="col">
-    <h1>曲库（收藏夹 / 链接）</h1>
-    <h2>我的 B站收藏夹</h2>
-    <div class="row">
-      <button class="acc" onclick="loadFolders()">列出我的收藏夹</button>
-    </div>
-    <div id="folders" class="muted">点"列出我的收藏夹"，就能看到你收藏夹的名字（不用手输 id）。</div>
+      <h2 class="group-title">歌曲（单曲管理）<span class="count" id="song-count">0</span></h2>
+      <div id="songs"></div>
+      <div class="field-row">
+        <input type="text" id="newsong" placeholder="BV 号，如 BV1xx411c7mD" autocomplete="off">
+        <button onclick="addSong()">加为歌曲</button>
+      </div>
+      <p class="hint">超过 6 分钟的歌曲会被跳过（除非打开"不受 6 分钟时长限制"）。</p>
+    </section>
 
-    <h2>收藏夹里的歌</h2>
-    <div id="fetched" class="muted">点上面某个收藏夹查看歌曲，点"+"加为本电台歌曲，或拖到左侧电台。</div>
+    <!-- 右：曲库浏览器 -->
+    <aside class="col">
+      <div class="col-head">
+        <h1>曲库</h1>
+        <button class="accent sm" onclick="loadFolders()">列出我的收藏夹</button>
+      </div>
+      <div id="folders" class="muted"><div class="empty">点上方"列出我的收藏夹"，就能看到收藏夹的名字与数量，不用手输 id。</div></div>
 
-    <h2>从链接加单曲</h2>
-    <div class="row">
-      <input type="text" id="pickurl" placeholder="BV号或链接">
-      <button onclick="pickLink()">解析</button>
-    </div>
-  </div>
+      <h2 class="group-title">收藏夹里的歌</h2>
+      <div id="fetched" class="muted"><div class="empty">点某个收藏夹查看歌曲，点"+"加入本歌单，或直接拖到左侧歌单。</div></div>
+
+      <h2 class="group-title">从链接加单曲</h2>
+      <div class="field-row">
+        <input type="text" id="pickurl" placeholder="BV 号或链接" autocomplete="off">
+        <button onclick="pickLink()">解析</button>
+      </div>
+    </aside>
+  </main>
 </div>
 
 <div class="savebar">
-  <button class="acc" onclick="save()">保存 radios.json</button>
   <span id="status"></span>
+  <button class="accent" id="savebtn" onclick="save()">保存 radios.json</button>
 </div>
+<div id="toasts"></div>
 
 <script>
-let state = { radios: [], sel: -1 };
+// ---- state ---------------------------------------------------------------------------------
+let state = { station: "bilibili", radios: [], sel: -1 };
 let _folders = [];
 let _fetched = [];
+let _existing = [];
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -143,70 +462,138 @@ function parseMediaUrl(s) {
   if (!s) return "";
   return /^https?:\/\//i.test(s) ? s : "https://www.bilibili.com/video/" + s;
 }
+function fmtDur(sec) {
+  sec = Number(sec) || 0;
+  if (!sec) return "?";
+  const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  return m + ":" + String(s).padStart(2, "0");
+}
+function coverUrl(r) {
+  return "/api/cover/" + encodeURIComponent(r && r.cover ? r.cover : "logo.png");
+}
+// 封面缩略图走后端 /api/img 代理（hdslb 有防盗链），拿不到时 onerror 直接移除，不影响排版
+function picUrl(p) {
+  if (!p) return "";
+  return "/api/img?url=" + encodeURIComponent(String(p).replace(/^http:/, "https:"));
+}
 
+// ---- load ----------------------------------------------------------------------------------
 async function load() {
   state = await api("/api/radios");
+  if (!Array.isArray(state.radios)) state.radios = [];
+  if (!state.station) state.station = "bilibili";
+  document.getElementById("station").value = state.station;
   if (!state.radios.length) state.radios.push({ id: "default", name: "bilibili", shuffle: true, allow_long: false, sources: [], songs: [] });
   state.radios.forEach((r) => { if (!r.songs) r.songs = []; if (!r.sources) r.sources = []; });
   if (!Number.isInteger(state.sel) || state.sel < 0 || state.sel >= state.radios.length) state.sel = 0;
   renderList(); renderEdit(); renderSources(); renderSongs();
   const ex = await api("/api/sources").catch(() => []);
+  _existing = Array.isArray(ex) ? ex : [];
   const el = document.getElementById("existing");
-  if (el) el.innerHTML = (ex && ex.length ? ex : []).map((s, i) =>
-    `<span class="tag" draggable="true" ondragstart="dragSrc(event,'${(s.name||'').replace(/'/g,"\\'")}','${s.url.replace(/'/g,"\\'")}')"
-     onclick="addSourceTo(state.sel,'${s.url.replace(/'/g,"\\'")}','${(s.name||'').replace(/'/g,"\\'")}')">${(s.name||s.url)}</span>`).join("")
-    || '<span class="muted">youtube.txt 里没有来源</span>';
+  el.innerHTML = _existing.map((s, i) =>
+    `<span class="tag" draggable="true" ondragstart="dragSrc(event,${i})" onclick="addExisting(${i})">
+       <svg class="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>${escapeHtml(s.name || s.url)}</span>
+     </span>`).join("")
+    || '<span class="muted" style="font-size:12px">youtube.txt 里没有来源</span>';
 }
 
-// ---- 电台列表 ------------------------------------------------------------------------------
+async function reload() {
+  const b = document.querySelector('.icon');
+  if (b) b.classList.add("spinning");
+  try { await load(); status("已重新读取 radios.json"); }
+  finally { if (b) setTimeout(() => b.classList.remove("spinning"), 300); }
+}
+
+// 电台名：wheel 那一格的名字，与歌单名完全独立，改动只动 state.station
+function onStation() {
+  const el = document.getElementById("station");
+  state.station = el.value.trim() || "bilibili";
+  el.value = state.station;
+  status("电台名已改，点保存写入");
+}
+
+// ---- 歌单列表 ------------------------------------------------------------------------------
 function renderList() {
   const el = document.getElementById("radios");
-  el.innerHTML = state.radios.map((r, i) =>
-    `<div class="radio ${i===state.sel?"sel":""}" onclick="sel(${i})"
-         ondragover="event.preventDefault()" ondrop="dropOnRadio(event,${i})">
-       <div class="n">${escapeHtml(r.name||"未命名")}</div>
-       <div class="c">${(r.sources||[]).length} 来源 · ${(r.songs||[]).length} 歌曲 · ${r.shuffle?"随机":"顺序"}${r.allow_long?" · 豁免":""}</div>
-     </div>`).join("") || '<span class="muted">还没有电台，点"添加"</span>';
+  el.innerHTML = state.radios.map((r, i) => {
+    const ph = '<span class="thumb-ph"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>';
+    const thumb = `<img class="thumb" src="${escapeAttr(coverUrl(r))}" alt="" onerror="this.outerHTML='<span class=\\'thumb-ph\\'><svg viewBox=\\'0 0 24 24\\'><path d=\\'M9 18V5l12-2v13\\'/><circle cx=\\'6\\' cy=\\'18\\' r=\\'3\\'/><circle cx=\\'18\\' cy=\\'16\\' r=\\'3\\'/></svg></span>'">`;
+    return `<div class="item ${i === state.sel ? "sel" : ""}" data-idx="${i}" onclick="sel(${i})">
+       ${r.cover ? thumb : ph}
+       <div class="item-body">
+         <div class="item-title">${escapeHtml(r.name || "未命名")}</div>
+         <div class="item-meta">${(r.sources || []).length} 来源 · ${(r.songs || []).length} 歌曲
+           <span class="pip ${r.shuffle ? "on" : ""}">${r.shuffle ? "随机" : "顺序"}</span>
+           ${r.allow_long ? '<span class="pip warn">时长豁免</span>' : ""}
+         </div>
+       </div>
+       <svg class="chev" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+     </div>`;
+  }).join("") || '<div class="empty">还没有歌单，点上方"新增歌单"</div>';
 }
 
 function sel(i) { state.sel = i; renderList(); renderEdit(); renderSources(); renderSongs(); }
 
 function addRadio() {
-  state.radios.push({ id: "radio" + Date.now(), name: "新电台" + (state.radios.length + 1), shuffle: true, allow_long: false, sources: [], songs: [] });
+  state.radios.push({ id: "radio" + Date.now(), name: "新歌单" + (state.radios.length + 1), shuffle: true, allow_long: false, cover: "", sources: [], songs: [] });
   sel(state.radios.length - 1);
+  status("已新增歌单，点保存写入");
 }
 
 function delRadio() {
-  if (state.radios.length <= 1) { status("至少保留一个电台"); return; }
-  if (!confirm("删除电台“" + (state.radios[state.sel].name || "") + "”？")) return;
+  if (state.radios.length <= 1) { status("至少保留一个歌单"); return; }
+  if (!confirm("删除歌单“" + (state.radios[state.sel].name || "") + "”？")) return;
+  const gone = state.radios[state.sel].name || "歌单";
   state.radios.splice(state.sel, 1);
   state.sel = 0; renderList(); renderEdit(); renderSources(); renderSongs();
+  status("已删除 " + gone + "，点保存写入");
 }
 
-// ---- 编辑电台 ------------------------------------------------------------------------------
+// ---- 编辑歌单 ------------------------------------------------------------------------------
 function renderEdit() {
   const r = state.radios[state.sel]; if (!r) return;
   document.getElementById("name").value = r.name || "";
   document.getElementById("shuffle").checked = !!r.shuffle;
   document.getElementById("allow_long").checked = !!r.allow_long;
   const cb = document.getElementById("coverbox");
-  const src = r.cover ? ("/api/cover/" + encodeURIComponent(r.cover)) : "/api/cover/logo.png";
-  cb.innerHTML = `<img src="${src}" onerror="this.parentNode.textContent='无封面'">`;
+  cb.innerHTML = `<img src="${escapeAttr(coverUrl(r))}" onerror="this.parentNode.textContent='无封面'">`;
   const hint = document.getElementById("coverhint");
-  if (hint) hint.textContent = r.cover ? "已上传（阶段2 生效）" : "使用默认 logo.png（阶段2 每电台封面生效）";
+  if (hint) hint.textContent = r.cover ? "已上传：" + r.cover : "使用该歌单自己的封面（空 = 默认 logo.png）";
 }
 
-// ---- 电台自己的来源 ------------------------------------------------------------------------
+// 名称 / 开关实时写回当前歌单，切换歌单或保存都不会丢改动（save() 仍会再读一次，双保险）
+function onName() {
+  const r = state.radios[state.sel]; if (!r) return;
+  r.name = document.getElementById("name").value;
+  const row = document.querySelector('#radios .item[data-idx="' + state.sel + '"] .item-title');
+  if (row) row.textContent = r.name.trim() || "未命名";
+}
+function onOpt() {
+  const r = state.radios[state.sel]; if (!r) return;
+  r.shuffle = document.getElementById("shuffle").checked;
+  r.allow_long = document.getElementById("allow_long").checked;
+  renderList();
+}
+
+// ---- 歌单自己的来源 ------------------------------------------------------------------------
 function renderSources() {
   const r = state.radios[state.sel]; if (!r) return;
   const el = document.getElementById("sources");
+  const cnt = document.getElementById("src-count");
+  if (cnt) cnt.textContent = (r.sources || []).length;
   el.innerHTML = (r.sources || []).map((s, i) =>
     `<div class="src">
-       <div class="s"><div class="t">${escapeHtml(s.name||s.url)}</div><div class="u">${escapeHtml(s.url)}</div></div>
-       <button onclick="toggleSongs(${i})">歌单</button>
-       <button class="danger" onclick="delSource(${i})">删</button>
+       <div class="src-body"><div class="src-title">${escapeHtml(s.name || s.url)}</div><div class="src-url">${escapeHtml(s.url)}</div></div>
+       <button class="sm" id="srcbtn-${i}" onclick="toggleSongs(${i})">看歌曲</button>
+       <button class="danger sm" onclick="delSource(${i})">删</button>
      </div>
-     <div class="songs" id="songs-${i}" style="display:none"></div>`).join("") || '<span class="muted">没有来源（可输收藏夹链接或从右侧整夹加入）。</span>';
+     <div class="song-list" id="songs-${i}"></div>`).join("")
+    || '<div class="empty">没有来源：可粘贴收藏夹链接，或从右侧"整夹加为来源"。</div>';
+}
+
+function setSrcBtn(i, open) {
+  const b = document.getElementById("srcbtn-" + i);
+  if (b) b.textContent = open ? "收起" : "看歌曲";
 }
 
 async function toggleSongs(i) {
@@ -214,23 +601,22 @@ async function toggleSongs(i) {
   const s = r.sources[i];
   const el = document.getElementById("songs-" + i);
   if (!el) return;
-  if (el.dataset.open === "1") { el.style.display = "none"; el.dataset.open = "0"; return; }
-  el.style.display = "";
-  if (el.dataset.loaded !== "1") {
-    el.dataset.loaded = "1";
-    el.textContent = "拉取中…";
-    let songs = [];
-    try { songs = await api("/api/source/songs?url=" + encodeURIComponent(s.url)); } catch (e) { songs = []; }
-    if (!songs || !songs.length) { el.textContent = "（拉取失败或无歌曲）"; return; }
-    const long = songs.filter((x) => x.duration > 360).length;
-    el.innerHTML = `<div class="muted">${songs.length} 首 · ${long} 首超过6分钟将被跳过</div>` +
-      songs.map((x) => {
-        const min = x.duration ? Math.round(x.duration / 60) : "?";
-        const skip = x.duration > 360;
-        return `<div class="song${skip ? " skip" : ""}"><span class="t">${escapeHtml(x.title)}</span><span class="m">${min}min${skip ? " · 跳过" : ""}</span></div>`;
-      }).join("");
-  }
+  if (el.dataset.open === "1") { el.classList.remove("open"); el.dataset.open = "0"; setSrcBtn(i, false); return; }
+  el.classList.add("open");
   el.dataset.open = "1";
+  setSrcBtn(i, true);
+  if (el.dataset.loaded === "1") return;
+  el.dataset.loaded = "1";
+  el.innerHTML = '<div class="song-list-inner"><div class="skeleton"><i></i><i></i><i></i></div></div>';
+  let songs = [];
+  try { songs = await api("/api/source/songs?url=" + encodeURIComponent(s.url)); } catch (e) { songs = []; }
+  if (!Array.isArray(songs) || !songs.length) { el.innerHTML = '<div class="song-list-inner"><div class="stat">拉取失败或没有歌曲</div></div>'; return; }
+  const long = songs.filter((x) => x.duration > 360).length;
+  el.innerHTML = `<div class="song-list-inner"><div class="stat">${songs.length} 首 · ${long} 首超过 6 分钟将被跳过</div>` +
+    songs.map((x) => {
+      const skip = x.duration > 360;
+      return `<div class="song${skip ? " skip" : ""}"><span class="t">${escapeHtml(x.title)}</span><span class="m">${fmtDur(x.duration)}${skip ? " · 跳过" : ""}</span></div>`;
+    }).join("") + "</div>";
 }
 
 function addSource() {
@@ -244,31 +630,41 @@ function addSourceTo(i, url, name) {
   const r = state.radios[i]; if (!r) return;
   url = parseMediaUrl(url);
   if (!url) return;
-  if (r.sources.some((s) => s.url === url)) { status("来源已在该电台"); return; }
+  if (r.sources.some((s) => s.url === url)) { status("来源已在该歌单"); return; }
   r.sources.push({ name: name || "", url });
   if (i === state.sel) renderSources();
   renderList();
+  status("已加入来源：" + (name || url));
 }
 
-function delSource(i) { state.radios[state.sel].sources.splice(i, 1); renderSources(); }
+function delSource(i) { state.radios[state.sel].sources.splice(i, 1); renderSources(); renderList(); }
 
-// ---- 电台自己的歌曲（单曲管理） ------------------------------------------------------------
+function addExisting(i) {
+  const s = _existing[i]; if (!s) return;
+  addSourceTo(state.sel, s.url, s.name || "");
+}
+
+// ---- 歌单自己的歌曲（单曲管理） ------------------------------------------------------------
 function renderSongs() {
   const r = state.radios[state.sel]; if (!r) return;
   const el = document.getElementById("songs");
+  const cnt = document.getElementById("song-count");
+  if (cnt) cnt.textContent = (r.songs || []).length;
   el.innerHTML = (r.songs || []).map((s, i) => {
     const skip = s.duration > 360;
-    const min = s.duration ? Math.round(s.duration / 60) : "?";
     return `<div class="src">
-       <div class="s"><div class="t">${escapeHtml(s.title||s.id)}</div><div class="u">${escapeHtml(s.id)} · ${min}min${skip ? " · 跳过" : ""}</div></div>
-       <button class="danger" onclick="delSong(${i})">删</button>
+       <div class="src-body">
+         <div class="src-title">${escapeHtml(s.title || s.id)}</div>
+         <div class="src-url">${escapeHtml(s.id)} · ${fmtDur(s.duration)}${skip ? " · 跳过" : ""}</div>
+       </div>
+       <button class="danger sm" onclick="delSong(${i})">删</button>
      </div>`;
-  }).join("") || '<span class="muted">没有单曲（可输 BV 号或从右侧拖入）。</span>';
+  }).join("") || '<div class="empty">没有单曲：可输入 BV 号，或从右侧拖入。</div>';
 }
 
 async function addSong() {
   const bvid = parseBvid(document.getElementById("newsong").value);
-  if (!bvid) { status("请输入 BV 号"); return; }
+  if (!bvid) { toast("请输入 BV 号", true); return; }
   const v = await api("/api/bili/view?bvid=" + encodeURIComponent(bvid)).catch(() => null);
   addSongTo(state.sel, bvid, (v && !v.error) ? v.title : bvid, (v && !v.error) ? (v.duration || 0) : 0);
   document.getElementById("newsong").value = "";
@@ -276,7 +672,7 @@ async function addSong() {
 
 function addSongTo(i, id, title, duration) {
   const r = state.radios[i]; if (!r || !id) return;
-  if (r.songs.some((s) => s.id === id)) { status("歌曲已在该电台"); return; }
+  if (r.songs.some((s) => s.id === id)) { status("歌曲已在该歌单"); return; }
   r.songs.push({ id, title: title || id, duration: duration || 0 });
   if (i === state.sel) renderSongs();
   renderList();
@@ -288,28 +684,28 @@ function delSong(i) { state.radios[state.sel].songs.splice(i, 1); renderSongs();
 // ---- 曲库浏览器：我的收藏夹 ----------------------------------------------------------------
 async function loadFolders() {
   const el = document.getElementById("folders");
-  el.textContent = "拉取中…";
+  el.innerHTML = '<div class="skeleton"><i></i><i></i><i></i></div>';
   const r = await api("/api/bili/folders").catch((e) => ({ error: String(e) }));
   if (r.error === "not-logged-in" || (r.error && r.error.includes("not-logged-in"))) {
-    el.innerHTML = `<div class="warn">B站登录已失效。<br>请重新登录 B站，再导出 cookies.txt 到<br>
+    el.innerHTML = `<div class="warn">B 站登录已失效。<br>请重新登录 B 站，再导出 cookies.txt 到<br>
       <b>D:\\game\\shinen-amd\\bin\\plugins\\gta6-custom-radio\\cookies.txt</b><br>
       然后点"列出我的收藏夹"重试。</div>`;
     return;
   }
-  if (r.error) { el.textContent = "失败：" + r.error; return; }
+  if (r.error) { el.innerHTML = `<div class="warn">拉取失败：${escapeHtml(r.error)}</div>`; return; }
   _folders = r || [];
   el.innerHTML = _folders.map((f, i) =>
-    `<div class="src" draggable="true" ondragstart="dragFolder(event,${i})">
-       <div class="s"><div class="t">${escapeHtml(f.title)}</div><div class="u">${f.count} 首</div></div>
-       <button onclick="openFolder(${i})">看歌曲</button>
-       <button onclick="addFolderAsSource(${i})">整夹加为来源</button>
-     </div>`).join("") || '<span class="muted">没有收藏夹。</span>';
+    `<div class="src draggable" draggable="true" ondragstart="dragFolder(event,${i})" ondragend="dragEnd(event)">
+       <div class="src-body"><div class="src-title">${escapeHtml(f.title)}</div><div class="src-url">${f.count} 首 · ml${escapeHtml(f.id)}</div></div>
+       <button class="sm" onclick="openFolder(${i})">看歌曲</button>
+       <button class="accent sm" onclick="addFolderAsSource(${i})">整夹加为来源</button>
+     </div>`).join("") || '<div class="empty">账号下没有收藏夹。</div>';
 }
 
 async function openFolder(i) {
   const f = _folders[i]; if (!f) return;
   const el = document.getElementById("fetched");
-  el.textContent = "拉取中…";
+  el.innerHTML = '<div class="skeleton"><i></i><i></i><i></i><i></i></div>';
   const songs = await api("/api/source/songs?url=" + encodeURIComponent("https://www.bilibili.com/medialist/detail/ml" + f.id)).catch(() => []);
   renderFetched(songs, f.title);
 }
@@ -322,17 +718,17 @@ function addFolderAsSource(i) {
 // ---- 曲库浏览器：收藏夹里的歌（独立列表） --------------------------------------------------
 function renderFetched(songs, label) {
   const el = document.getElementById("fetched");
-  if (!songs || !songs.length) { el.textContent = "（无歌曲）"; _fetched = []; return; }
+  if (!Array.isArray(songs) || !songs.length) { el.innerHTML = '<div class="empty">（无歌曲）</div>'; _fetched = []; return; }
   _fetched = songs;
   const long = songs.filter((x) => x.duration > 360).length;
-  el.innerHTML = `<div class="muted">${escapeHtml(label||"")}：${songs.length} 首 · ${long} 首超6分钟将被跳过。点"+"加为本电台歌曲，或拖到左侧电台。</div>` +
+  el.innerHTML = `<div class="stat">${escapeHtml(label || "")}：${songs.length} 首 · ${long} 首超 6 分钟将被跳过</div>` +
     songs.map((s, i) => {
       const skip = s.duration > 360;
-      const min = s.duration ? Math.round(s.duration / 60) : "?";
-      return `<div class="song ${skip ? "skip" : ""}" draggable="true" ondragstart="dragSong(event,${i})">
-         <span class="t">${escapeHtml(s.title||s.id)}</span>
-         <span class="m">${min}min${skip ? "·跳过" : ""}</span>
-         <button class="mini" onclick="addSongToSel(${i})">+</button>
+      const pic = s.pic ? `<img class="pic" src="${escapeAttr(picUrl(s.pic))}" loading="lazy" decoding="async" onerror="this.remove()">` : "";
+      return `<div class="song ${skip ? "skip" : ""} draggable" draggable="true" ondragstart="dragSong(event,${i})" ondragend="dragEnd(event)">
+         ${pic}<span class="t">${escapeHtml(s.title || s.id)}</span>
+         <span class="m">${fmtDur(s.duration)}${skip ? " · 跳过" : ""}</span>
+         <button class="mini" title="加入本歌单" onclick="addSongToSel(${i})">+</button>
        </div>`;
     }).join("");
 }
@@ -344,10 +740,10 @@ function addSongToSel(i) {
 
 async function pickLink() {
   const bvid = parseBvid(document.getElementById("pickurl").value);
-  if (!bvid) { status("请输入 BV 号或链接"); return; }
+  if (!bvid) { toast("请输入 BV 号或链接", true); return; }
   const v = await api("/api/bili/view?bvid=" + encodeURIComponent(bvid)).catch(() => null);
-  if (v && !v.error) renderFetched([{ id: v.bvid, title: v.title, duration: v.duration }], "解析结果");
-  else status("解析失败：" + ((v && v.error) || "未知"));
+  if (v && !v.error) renderFetched([{ id: v.bvid, title: v.title, duration: v.duration, pic: v.pic }], "解析结果");
+  else toast("解析失败：" + ((v && v.error) || "未知"), true);
 }
 
 // ---- 拖放 -----------------------------------------------------------------------------------
@@ -357,57 +753,131 @@ function readDrop(ev) {
 function dragSong(ev, i) {
   const s = _fetched[i]; if (!s) return;
   ev.dataTransfer.setData("application/x-radio", JSON.stringify({ type: "song", id: s.id, title: s.title, duration: s.duration }));
+  ev.target.classList.add("dragging");
 }
 function dragFolder(ev, i) {
   const f = _folders[i]; if (!f) return;
   ev.dataTransfer.setData("application/x-radio", JSON.stringify({ type: "src", url: "https://www.bilibili.com/medialist/detail/ml" + f.id, name: f.title }));
+  ev.target.classList.add("dragging");
 }
-function dragSrc(ev, name, url) {
-  ev.dataTransfer.setData("application/x-radio", JSON.stringify({ type: "src", url, name }));
+function dragSrc(ev, i) {
+  const s = _existing[i]; if (!s) return;
+  ev.dataTransfer.setData("application/x-radio", JSON.stringify({ type: "src", url: s.url, name: s.name || "" }));
+  ev.target.classList.add("dragging");
 }
-function dropOnRadio(ev, i) {
-  ev.preventDefault();
-  const d = readDrop(ev); if (!d) return;
-  if (d.type === "song") addSongTo(i, d.id, d.title, d.duration);
-  else if (d.type === "src") addSourceTo(i, d.url, d.name);
-}
+function dragEnd(ev) { ev.target.classList.remove("dragging"); }
 
-// 编辑区（中间列）也接受拖放 → 加到当前电台
-document.getElementById("editcol").addEventListener("dragover", (e) => e.preventDefault());
-document.getElementById("editcol").addEventListener("drop", (e) => {
-  e.preventDefault();
-  const d = readDrop(e); if (!d) return;
-  if (d.type === "song") addSongTo(state.sel, d.id, d.title, d.duration);
-  else if (d.type === "src") addSourceTo(state.sel, d.url, d.name);
-});
+// 拖放高亮：列表逐行高亮 + 编辑区整体高亮
+const RADIO_MIME = "application/x-radio";
+function hasRadioData(ev) {
+  const t = ev.dataTransfer && ev.dataTransfer.types;
+  return !!t && (Array.prototype.indexOf.call(t, RADIO_MIME) >= 0);
+}
+function attachRowDrop(listEl) {
+  let hot = null;
+  const clear = () => { if (hot) { hot.classList.remove("over"); hot = null; } };
+  listEl.addEventListener("dragover", (ev) => {
+    if (!hasRadioData(ev)) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "copy";
+    const row = ev.target.closest ? ev.target.closest(".item[data-idx]") : null;
+    if (row !== hot) { clear(); hot = row; if (hot) hot.classList.add("over"); }
+  });
+  listEl.addEventListener("dragleave", (ev) => { if (!listEl.contains(ev.relatedTarget)) clear(); });
+  listEl.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    const row = ev.target.closest ? ev.target.closest(".item[data-idx]") : null;
+    clear();
+    const d = readDrop(ev); if (!d || !row) return;
+    const i = Number(row.dataset.idx);
+    if (d.type === "song") addSongTo(i, d.id, d.title, d.duration);
+    else if (d.type === "src") addSourceTo(i, d.url, d.name);
+  });
+}
+function attachZoneDrop(el) {
+  let depth = 0;
+  el.addEventListener("dragenter", (ev) => { if (!hasRadioData(ev)) return; depth++; el.classList.add("drop-live"); });
+  el.addEventListener("dragover", (ev) => { if (!hasRadioData(ev)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; });
+  el.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; el.classList.remove("drop-live"); } });
+  el.addEventListener("drop", (ev) => {
+    depth = 0; el.classList.remove("drop-live");
+    if (!hasRadioData(ev)) return;
+    ev.preventDefault();
+    const d = readDrop(ev); if (!d) return;
+    if (d.type === "song") addSongTo(state.sel, d.id, d.title, d.duration);
+    else if (d.type === "src") addSourceTo(state.sel, d.url, d.name);
+  });
+}
+attachRowDrop(document.getElementById("radios"));
+attachZoneDrop(document.getElementById("editcol"));
 
+// ---- 封面上传 ------------------------------------------------------------------------------
 document.getElementById("coverfile").addEventListener("change", async (e) => {
   const f = e.target.files[0]; if (!f) return;
   const data = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(f); });
   const ext = (f.name.split(".").pop() || "png").toLowerCase();
-  const r = await fetch("/api/cover", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ data, ext }) }).then((x) => x.json());
-  if (r.file) { state.radios[state.sel].cover = r.file; renderEdit(); status("封面已上传：" + r.file); }
+  status("封面上传中…");
+  const r = await fetch("/api/cover", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ data, ext }) }).then((x) => x.json()).catch(() => ({}));
+  if (r.file) { state.radios[state.sel].cover = r.file; renderEdit(); renderList(); status("封面已上传：" + r.file); }
+  else toast("封面上传失败", true);
+  e.target.value = "";
 });
 
+// ---- 保存 ----------------------------------------------------------------------------------
 async function save() {
   const r = state.radios[state.sel];
   if (!r) return;
   r.name = document.getElementById("name").value.trim() || r.name;
   r.shuffle = document.getElementById("shuffle").checked;
   r.allow_long = document.getElementById("allow_long").checked;
-  const payload = { version: state.version || 1, radios: state.radios };   // never persist UI state (sel)
-  const res = await fetch("/api/radios", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }).then((x) => x.json());
-  status(res.ok ? "已保存 radios.json（游戏内 1-2 秒生效）" : "保存失败");
+  const payload = { version: 2, station: state.station || "bilibili", radios: state.radios };   // never persist UI state (sel)
+  const btn = document.getElementById("savebtn");
+  btn.disabled = true; const old = btn.textContent; btn.textContent = "保存中…";
+  let res = {};
+  try { res = await fetch("/api/radios", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }).then((x) => x.json()); }
+  catch (e) { res = { ok: false }; }
+  btn.disabled = false; btn.textContent = old;
+  if (res.ok) { status("已保存 radios.json（游戏内 1-2 秒生效）"); toast("已保存，游戏内 1-2 秒生效"); }
+  else { status("保存失败"); toast("保存失败", true); }
   renderList();
 }
 
+// ---- 状态条 / 气泡 --------------------------------------------------------------------------
+let _statusTimer = 0;
 function status(msg) {
-  const el = document.getElementById("status"); el.textContent = msg;
-  setTimeout(() => el.textContent = "", 4000);
+  const el = document.getElementById("status");
+  el.textContent = msg;
+  clearTimeout(_statusTimer);
+  _statusTimer = setTimeout(() => { el.textContent = ""; }, 4000);
+}
+function toast(msg, isErr) {
+  const host = document.getElementById("toasts");
+  const t = document.createElement("div");
+  t.className = "toast" + (isErr ? " err" : "");
+  t.textContent = msg;
+  host.appendChild(t);
+  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 320); }, 2600);
 }
 
 function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c])); }
-function escapeAttr(s) { return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+function escapeAttr(s) { return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;"); }
+
+// 快捷键：Ctrl/Cmd+S 保存，Ctrl/Cmd+R 重新读取
+addEventListener("keydown", (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (!mod) return;
+  if (e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
+  else if (e.key.toLowerCase() === "r") { e.preventDefault(); reload(); }
+});
+
+// 环境信息（只读探测，失败不影响页面）
+api("/api/info").then((info) => {
+  const dot = document.getElementById("health");
+  const env = document.getElementById("env");
+  if (!info || info.error) { dot.classList.add("off"); env.textContent = "数据目录不可读"; return; }
+  dot.classList.add(info.cookies ? "on" : "off");
+  env.textContent = (info.data || "") + (info.cookies ? "  ·  cookies 已就绪" : "  ·  缺少 cookies.txt");
+}).catch(() => {});
 
 load();
 </script>

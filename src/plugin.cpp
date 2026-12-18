@@ -1609,10 +1609,13 @@ fm::Lyrics g_lyrics;
 // CN edition: radios.json drives the wheel (one station per radio). When true, the wheel label's
 // {station} and the startup label follow the radio playing now, so bilibili / gura show which one.
 bool g_radios_mode = false;
-// CN edition (multi-radio wheel): g_radio_names[i] is wheel clone i's radio name, g_radio_station[i]
-// is that radio's engine station index (radio_station from load_radios, for the kept radios only).
+// CN edition (one radio, several playlists): g_radio_names[0] is the radio's name (the single wheel
+// cell); g_radio_station[i] is playlist i's engine station index; g_playlist_names[i] / g_playlist_covers[i]
+// are that playlist's name and cover (data-folder relative, empty = the radio's default logo).
 std::vector<std::wstring> g_radio_names;
 std::vector<int> g_radio_station;
+std::vector<std::wstring> g_playlist_names;
+std::vector<std::wstring> g_playlist_covers;
 // Repeat the song playing now (or stop repeating it): repeat_count more times, 0 = until stopped.
 void toggle_repeat()
 {
@@ -1784,6 +1787,9 @@ std::string pad_name(WORD w)
 std::vector<fm::ControlHint> controls_list(bool in_car_custom, bool speaker = false, int sources = g_engine.visible_count())
 {
     const bool custom=in_car_custom || speaker;
+    // CN edition (one radio, several playlists): each playlist is one engine station, so the
+    // switch-playlist legend uses the playlist count as its "sources" (the wheel has one radio).
+    if (g_radios_mode && g_radio_station.size() > 1) sources = (int)g_radio_station.size();
     std::vector<fm::ControlHint> c;
     const int device=legend_device();
     auto bind=[&](std::string action,int key,std::string buttons){
@@ -1801,7 +1807,9 @@ std::vector<fm::ControlHint> controls_list(bool in_car_custom, bool speaker = fa
         if(g_cfg.pad_wheel_pause && g_cfg.pad_wheel_pause!=g_cfg.pad_pause)
             bind(pause_shares_repeat()?std::string("Play / pause"):fm::hold_label("Play / pause",g_cfg.pause_hold_seconds),
                  0,pad_name(g_cfg.pad_wheel_pause));
-        if(g_cfg.pad_wheel_hold_repeat)
+        // CN edition: X is the playlist switch (tap), not repeat; a repeat bound to X would mislead.
+        if(g_cfg.pad_wheel_hold_repeat && !(g_radios_mode && g_radio_station.size()>1 &&
+                                             g_cfg.pad_wheel_hold_repeat==XINPUT_GAMEPAD_X))
             bind(fm::hold_label("Repeat song",g_cfg.pause_hold_seconds),0,pad_name(g_cfg.pad_wheel_hold_repeat));
         bind("Next song",g_cfg.key_next_track,either(g_cfg.pad_wheel_next_track,g_cfg.pad_next_track));
         bind("Previous song",g_cfg.key_prev_track,either(g_cfg.pad_wheel_prev_track,g_cfg.pad_prev_track));
@@ -1812,12 +1820,23 @@ std::vector<fm::ControlHint> controls_list(bool in_car_custom, bool speaker = fa
     bind("Volume up",custom?g_cfg.key_vol_up:0,either(wheel?g_cfg.pad_wheel_vol_up:0,custom?g_cfg.pad_vol_up:0));
     bind("Volume down",custom?g_cfg.key_vol_down:0,either(wheel?g_cfg.pad_wheel_vol_down:0,custom?g_cfg.pad_vol_down:0));
     if(custom && sources>1){
-        bind("Next source",g_cfg.key_next,either(g_cfg.pad_wheel_source,g_cfg.pad_next));
-        bind("Previous source",g_cfg.key_prev,pad_name(g_cfg.pad_prev));
-        if(g_cfg.pad_wheel_hold_next_source)
-            bind(fm::hold_label("Next source",g_cfg.source_hold_seconds),0,pad_name(g_cfg.pad_wheel_hold_next_source));
-        if(g_cfg.pad_wheel_hold_prev_source)
-            bind(fm::hold_label("Previous source",g_cfg.source_hold_seconds),0,pad_name(g_cfg.pad_wheel_hold_prev_source));
+        if (g_radios_mode && g_radio_station.size() > 1) {
+            // CN edition (one radio, several playlists): X switches the playlist (one button, cycles
+            // bilibili -> gura -> bilibili). The keyboard source keys and the held Menu / View do the
+            // same. Show those; the wheel keeps its one radio cell.
+            bind("Switch playlist",g_cfg.key_next,pad_name(XINPUT_GAMEPAD_X));
+            if(g_cfg.pad_wheel_hold_next_source)
+                bind(fm::hold_label("Next playlist",g_cfg.source_hold_seconds),0,pad_name(g_cfg.pad_wheel_hold_next_source));
+            if(g_cfg.pad_wheel_hold_prev_source)
+                bind(fm::hold_label("Previous playlist",g_cfg.source_hold_seconds),0,pad_name(g_cfg.pad_wheel_hold_prev_source));
+        } else {
+            bind("Next source",g_cfg.key_next,either(g_cfg.pad_wheel_source,g_cfg.pad_next));
+            bind("Previous source",g_cfg.key_prev,pad_name(g_cfg.pad_prev));
+            if(g_cfg.pad_wheel_hold_next_source)
+                bind(fm::hold_label("Next source",g_cfg.source_hold_seconds),0,pad_name(g_cfg.pad_wheel_hold_next_source));
+            if(g_cfg.pad_wheel_hold_prev_source)
+                bind(fm::hold_label("Previous source",g_cfg.source_hold_seconds),0,pad_name(g_cfg.pad_wheel_hold_prev_source));
+        }
     }
     if(custom)bind("Toggle shuffle",g_cfg.key_shuffle,pad_name(g_cfg.pad_shuffle));
     if(custom && (g_cfg.key_repeat || g_cfg.pad_repeat))bind("Repeat song",g_cfg.key_repeat,pad_name(g_cfg.pad_repeat));
@@ -1876,10 +1895,11 @@ void replace_all(std::string& s, const std::string& from, const std::string& to)
 // Custom's wheel label from wheel_text: {station}, {title}, {artist}, {song}.
 std::string wheel_label(const fm::NowPlaying& np)
 {
-    // CN edition: with radios.json the {station} in the wheel label is the radio playing now (so
-    // bilibili / gura shows which one you're on), not the fixed station_name setting.
+    // CN edition (one radio, several playlists): {station} in the wheel label is the radio's name
+    // (the single wheel cell, e.g. bilibili), not the playlist playing now — the playlist's name
+    // shows in the overlay card instead.
     std::string name;
-    if (g_radios_mode) name = narrow(g_engine.station_name(g_engine.station_index()));
+    if (g_radios_mode && !g_radio_names.empty()) name = narrow(g_radio_names[0]);
     if (name.empty()) name = g_cfg.station_name.empty() ? std::string("bilibili") : g_cfg.station_name;
     if (np.text.empty() || g_cfg.wheel_text.empty()) return name;
     std::string out = g_cfg.wheel_text;
@@ -1903,6 +1923,36 @@ int current_radio_index()
     for (int i = 0; i < (int)g_radio_station.size(); ++i)
         if (g_radio_station[i] == es) return i;
     return -1;
+}
+// CN edition (one radio, several playlists): the current playlist index (0 = the first playlist,
+// shown on the radio's single wheel cell). -1 when the engine is not on a playlist.
+int current_playlist_index()
+{
+    return current_radio_index();
+}
+// CN edition: make playlist i current. Its cover becomes the wheel icon (ahead of the song cover)
+// and its card (cover + name) is queued for the overlay.
+void apply_playlist(int i)
+{
+    if (i < 0 || i >= (int)g_radio_station.size()) return;
+    const std::wstring cover = g_playlist_covers[i];
+    const std::wstring full = cover.empty() ? std::wstring() : g_data_dir + L"\\" + cover;
+    if (g_cfg.wheel_mode) fm::custom_logo_set_playlist_icon(full);
+    fm::nowplaying_playlist(g_playlist_names[i], full);
+    logf("custom-radio: playlist %d = '%s'%s", i, narrow(g_playlist_names[i]).c_str(),
+         cover.empty() ? "" : (" (" + narrow(cover) + ")").c_str());
+}
+// CN edition: switch to the next / previous playlist (dir = +1 / -1), wrapping around.
+void switch_playlist(int dir)
+{
+    const int n = (int)g_radio_station.size();
+    if (n <= 1) return;
+    int cur = current_playlist_index();
+    if (cur < 0) cur = 0;
+    const int next = (cur + dir + n) % n;
+    // CN: a playlist switch is the user asking for that playlist, so its first song pops up.
+    if (g_engine.select_station(g_radio_station[next])) g_engine.mark_user_switch();
+    apply_playlist(next);
 }
 // CN edition: is h the station hash of any of our Custom wheel radios?
 bool is_custom_hash(uint32_t h)
@@ -2318,9 +2368,12 @@ void VISE_CALL on_tick(void*, double dt)
     // sound there; a car or a speaker tuned to Custom counts as before.
     const bool custom_selected_prev = g_custom_live || g_custom_here ||
         (g_game_sound && !in_vehicle && fm::game_audio_custom_heard(10000));
-    if ((k_next || k_prev) && custom_selected_prev && g_engine.visible_count() > 1) {
-        if (k_next) g_engine.next_station(); else g_engine.prev_station();
-        resume_after_pause("switched source");
+    // CN edition (one radio, several playlists): Next / Previous source switch the playlist (not a
+    // song) when more than one playlist exists. The wheel keeps its one radio cell; the playlist's
+    // name and cover show in the overlay.
+    if ((k_next || k_prev) && custom_selected_prev && g_radio_station.size() > 1) {
+        switch_playlist(k_next ? 1 : -1);
+        resume_after_pause("switched playlist");
         announce();
         remember_source();
         g_engine.request_media();
@@ -2372,14 +2425,14 @@ void VISE_CALL on_tick(void*, double dt)
         if (seq != g_song_seq) {
             g_song_seq = seq;
             const fm::NowPlaying np = g_engine.now_playing();
-            // CN edition: the name object that gets the song is the radio playing now.
-            const int ri = current_radio_index();
-            fm::text_hook_set_current(ri >= 0 ? ri : 0);
+            // CN edition: the wheel has one radio (one name object), so the song goes into clone 0
+            // regardless of which playlist is playing; the playlist name shows in the overlay instead.
+            fm::text_hook_set_current(0);
             if (g_cfg.show_song) {
                 const std::string label = wheel_label(np);
-                const bool ok = fm::text_hook_set_radio(ri >= 0 ? ri : 0, label);
+                const bool ok = fm::text_hook_set_radio(0, label);
                 if (!g_song_logged || !ok) {
-                    logf("custom-radio: wheel label %s \"%s\" (radio %d)", ok ? "now shows songs, e.g." : "could not be set to", label.c_str(), ri);
+                    logf("custom-radio: wheel label %s \"%s\" (radio 0)", ok ? "now shows songs, e.g." : "could not be set to", label.c_str());
                     g_song_logged = true;
                 }
             }
@@ -2445,23 +2498,42 @@ void VISE_CALL on_tick(void*, double dt)
     const bool was_custom = g_custom_live;
     const bool restoring = g_restore_pending;
     bool selected = false;
+    // CN debug: dump the radio-selection signals so we can see which one changes when the player
+    // picks a Custom radio, whether in a car or on a speaker. Remove after the multi-radio wheel works.
+    static double s_radio_dbg = 0.0;
+    s_radio_dbg -= dt;
+    if (g_cfg.wheel_mode && s_radio_dbg <= 0.0) {
+        s_radio_dbg = 0.5;
+        const uint32_t ph = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
+        logf("radio-dbg: in_vehicle=%d playerHash=%08X oCur=clone:%d engine=%d names=%zu",
+             in_vehicle ? 1 : 0, ph, fm::wheel_custom_current(),
+             (int)g_engine.station_index(), g_radio_names.size());
+    }
     if (g_cfg.wheel_mode) {
+        // CN edition: the player can pick a Custom radio from the wheel in a car, or from a speaker /
+        // quick-select on foot. The game's current radio hash changes either way, so watch it here,
+        // OUTSIDE the in_vehicle check (a speaker pick never sets in_vehicle).
+        const uint32_t h = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
+        const int custom_ci = fm::wheel_custom_index_from_hash(h);   // -1 = a game station
+        if (h != g_last_station_hash) {
+            logf("custom-radio: game radio station %08X%s (wheel current=clone: %d)", h,
+                 custom_ci >= 0 ? " = Custom" : "", fm::wheel_custom_current());
+            g_last_station_hash = h;
+        }
+        // CN edition: the wheel has one entry per radio; tuning to one selects that radio in the
+        // engine, so bilibili and gura really are two stations (not one Custom you switch inside).
+        // On the CN wheel Custom is a single radio (one cell, several playlists inside): tuning the
+        // wheel to it means "Custom is on", not "playlist 0 is on". When the engine is already on
+        // one of our playlists (the X key or the source keys switched it), leave it there — pulling
+        // it back to playlist 0 was why switching showed gura but kept playing bilibili. Only pull
+        // the engine onto Custom when it is not on any playlist yet.
+        if (custom_ci >= 0 && custom_ci < (int)g_radio_station.size() && g_radio_station[custom_ci] >= 0 &&
+            current_playlist_index() < 0 && !g_restore_pending) {
+            logf("custom-radio: wheel tuned to radio %d, engine station %d", custom_ci, g_radio_station[custom_ci]);
+            g_engine.select_station(g_radio_station[custom_ci]);
+            if (pending_source.empty()) remember_source();
+        }
         if (in_vehicle) {
-            const uint32_t h = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
-            const int custom_ci = fm::wheel_custom_index_from_hash(h);   // -1 = a game station
-            if (h != g_last_station_hash) {
-                logf("custom-radio: game radio station %08X%s (wheel current=clone: %d)", h,
-                     custom_ci >= 0 ? " = Custom" : "", fm::wheel_custom_current());
-                g_last_station_hash = h;
-            }
-            // CN edition: the wheel has one entry per radio; tuning to one selects that radio in the
-            // engine, so bilibili and gura really are two stations (not one Custom you switch inside).
-            if (custom_ci >= 0 && custom_ci < (int)g_radio_station.size() && g_radio_station[custom_ci] >= 0 &&
-                (int)g_engine.station_index() != g_radio_station[custom_ci] && !g_restore_pending) {
-                logf("custom-radio: wheel tuned to radio %d, engine station %d", custom_ci, g_radio_station[custom_ci]);
-                g_engine.select_station(g_radio_station[custom_ci]);
-                if (pending_source.empty()) remember_source();
-            }
             // The car radio can be switched off with Custom still the tuned station: don't play then.
             const bool on = inv.call<bool>(N::AUDIO::_GET_ENTITY_RADIO_IS_ON, veh);
             if ((int)on != g_radio_on_last) {
@@ -2602,6 +2674,9 @@ void VISE_CALL on_tick(void*, double dt)
         // gap. Use the shown HUD there, as seeking does; in a car too, where a low frame rate
         // spaces the queries out past the 120 ms check and taps were sometimes lost.
         const bool wheel_buttons=wheel_input_open(sample!=0,sample,now);
+        // CN edition (one radio, several playlists): the hold keys (Menu/View switch the playlist)
+        // also work while Custom is merely being heard — on foot with headphones or near a speaker
+        // the playlist list is often closed, and switching playlists must not need it open.
         held_on_wheel=wheel_holds.poll(input && wheel_buttons,g_pad_now,now);
         const int step=track_step((k_ntrack && selected_for_skip) || held_on_wheel.next_song,
                                   (k_ptrack && selected_for_skip) || held_on_wheel.prev_song,
@@ -2799,18 +2874,18 @@ void VISE_CALL on_tick(void*, double dt)
         const bool up = wheel_controls && held(g_cfg.pad_wheel_vol_up);
         const bool down = wheel_controls && held(g_cfg.pad_wheel_vol_down);
         if (!menu_open && !session.visible) g_vol_ms = 0;   // the volume bar goes with the wheel
-        // Next source on Custom: ignore extra bumpers here too.
-        const bool wheel_next_source = pad_combo(g_cfg.pad_wheel_source) &&
-            (g_pad_now & shoulders & ~g_cfg.pad_wheel_source) == 0 && !hold_shared(g_cfg.pad_wheel_source);
-        // Held next / previous source arrive from WheelHolds, already limited to the open Custom wheel.
-        // Held next / previous source already passed the open-wheel check (WheelHolds); a gap in the
-        // on-foot wheel signal on the frame the hold completes must not drop it.
+        // CN edition (one radio, several playlists): the X button switches the playlist. One button
+        // cycles bilibili -> gura -> bilibili, and only while the radio list is open (so X keeps its
+        // game meaning elsewhere, e.g. the game's own X action when no list is up). The wheel keeps
+        // its one radio cell; the playlist's name and cover show in the overlay.
+        const bool x_playlist = pad_combo(XINPUT_GAMEPAD_X) && session.visible;
+        // Held Menu / View also switch the playlist (the xbox preset's source keys), under the same
+        // open-list rule: WheelHolds only poll while the wheel / speaker input is open.
         const bool held_source = held_on_wheel.next_source || held_on_wheel.prev_source;
-        const bool any_source = (wheel_next_source && ((wheel_open && g_custom_live) || speaker_input)) || held_source;
-        if (g_engine.visible_count() > 1 && any_source) {
-            if (held_on_wheel.prev_source && !held_on_wheel.next_source && !wheel_next_source) g_engine.prev_station();
-            else g_engine.next_station();
-            resume_after_pause("switched source");
+        if (g_radio_station.size() > 1 && (x_playlist || held_source)) {
+            const int dir = held_on_wheel.prev_source && !held_on_wheel.next_source && !x_playlist ? -1 : 1;
+            switch_playlist(dir);
+            resume_after_pause("switched playlist");
             announce();
             remember_source();
             g_engine.request_media();
@@ -2874,6 +2949,9 @@ void VISE_CALL on_tick(void*, double dt)
         o.game_w = g_game_w;
         o.game_h = g_game_h;
         o.wheel_open = g_cfg.show_controls && input && (wheel_visible || speaker);
+        // CN edition: the playlist card (cover + name) follows the wheel being open, independent of
+        // show_controls.
+        o.playlist_card = session.visible;
         if (o.wheel_open) {
             o.controls = controls_list(g_custom_live,speaker);
             o.controls_title = (g_custom_live || speaker) ? "CUSTOM RADIO CONTROLS" : "RADIO CONTROLS";
@@ -3293,25 +3371,29 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     g_lyrics.start(&logf, dir);
     g_yt_txt_time = file_time(dir + L"\\youtube.txt");
     const auto startup_source_limit = library_slot_limit();
-    // CN edition: radios.json drives the wheel (one station per radio; a radio's sources merge into
-    // its library). Without radios.json, youtube.txt becomes one default radio, so nothing is lost.
+    // CN edition: radios.json drives the wheel. One radio (station, the single wheel cell) with
+    // several playlists (the "radios" list, each with its own cover / sources / songs). A playlist
+    // gets its own engine station so switching playlist is just select_station. Without radios.json,
+    // youtube.txt becomes one default playlist, so nothing is lost.
     std::vector<fm::Radio> radios;
     std::string radio_err;
-    std::vector<int> radio_station;   // parallel to radios: each radio's station index, or -1 if skipped
-    if (fm::load_radios(dir + L"\\radios.json", dir + L"\\youtube.txt", L"bilibili", radios, &radio_err)) {
+    std::wstring station_name;
+    std::vector<int> radio_station;   // parallel to radios: each playlist's station index, or -1 if skipped
+    if (fm::load_radios(dir + L"\\radios.json", dir + L"\\youtube.txt", L"bilibili", radios, &station_name, &radio_err)) {
         g_radios_mode = true;   // wheel label's {station} and the startup label follow the radio now
         for (auto& r : radios) {
             if (stations.size() >= startup_source_limit) { radio_station.push_back(-1); continue; }
             if (r.sources.empty() && r.songs.empty()) { radio_station.push_back(-1); continue; }
             fm::Station s;
             s.name = r.name;
-            if (!r.sources.empty()) s.url = r.sources[0].url;   // a radio is one wheel entry
+            if (!r.sources.empty()) s.url = r.sources[0].url;   // a playlist is one engine station
             else s.url = "bv:" + r.songs[0].id;                 // id only needs to be stable/unique
             s.youtube = true;
             const int idx = (int)stations.size();
             radio_station.push_back(idx);
-            g_radio_names.push_back(r.name);       // CN edition: clone i <-> engine station idx
             g_radio_station.push_back(idx);
+            g_playlist_names.push_back(r.name);
+            g_playlist_covers.push_back(r.cover);
             for (auto& src : r.sources) {
                 const auto key = youtube_key(src.url);
                 g_yt_known.push_back(key);
@@ -3325,12 +3407,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     } else {
         logf("custom-radio: radios.json: %s", radio_err.c_str());
     }
-    // CN edition: register the wheel radios with wheel_inject (one clone per radio). Without radios
-    // (or when all are empty) keep one Custom entry, exactly as the single-station build did.
-    if (g_radio_names.empty()) g_radio_names.push_back(L"bilibili");
+    // CN edition: the wheel shows one radio (the station name). Its playlists are switched inside.
+    // Without radios (or when all are empty) keep one Custom entry, exactly as the single-station
+    // build did.
+    if (station_name.empty()) station_name = L"bilibili";
+    g_radio_names.push_back(station_name);
     fm::wheel_setup_radios(g_radio_names);
-    logf("custom-radio: %d radio(s) on the wheel (%s)", (int)g_radio_names.size(),
-         g_radio_names.size() > 1 ? "multi-station" : "single");
+    logf("custom-radio: 1 radio (%d playlist(s)) on the wheel", (int)g_radio_station.size());
     // Plex: a source for each playlist named in plex.txt (and "library"); "*" adds the server's playlists
     // once they're read.
     write_text_if_missing(dir + L"\\plex.txt", kDefaultPlex);
@@ -3485,12 +3568,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             logf("logo: using %s as Custom's logo", bundled ? "bundled CUSTOM artwork" : g_cfg.custom_logo.c_str());
         }
     }
-
     fm::overlay_bind_vise_hud(api.get());   // VISE 0.5+: the HUD draws in VISE's overlay, not in windows
     fm::overlay_set_frame_hook(&pause_menu_frame);   // the settings page while no script ticks come (#70)
     // The now-playing popup: on a song change it shows the cover + title + artist. VISE has no CJK
     // glyphs, so the Chinese title is rendered with GDI and drawn as an image in the overlay.
     fm::nowplaying_start(&logf, mdir + L"\\..\\scripts", dir + L"\\default_cover.png");
+    // CN edition (one radio, several playlists): the first playlist is current at start. Its cover
+    // becomes the wheel icon (ahead of the song cover, on the DE2B600 slot) and its card (cover +
+    // name) is queued for the overlay. This must run after nowplaying_start (it needs the scripts
+    // dir for the card). Switching playlist later calls apply_playlist again.
+    apply_playlist(0);
     if (api.register_tick(&on_tick, nullptr, &g_tick) == VISE_OK) {
         g_tick_registered = true;
         // The wheel-open prompt is also an input signal when station text is borrowed.

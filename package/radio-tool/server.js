@@ -24,10 +24,14 @@ function cookie(name) {
 
 function readRadios() {
   try {
-    return JSON.parse(Deno.readTextFileSync(JSON_PATH));
+    const obj = JSON.parse(Deno.readTextFileSync(JSON_PATH));
+    // v2: the top-level "station" is the single wheel slot's name. Old v1 files lack it:
+    // default to the first playlist's name, else "bilibili".
+    if (!obj.station) obj.station = (obj.radios && obj.radios[0] && obj.radios[0].name) || "bilibili";
+    return obj;
   } catch {
-    // Missing or broken: fall back to the current youtube.txt as one default radio.
-    const radios = { version: 1, radios: [] };
+    // Missing or broken: fall back to the current youtube.txt as one default playlist.
+    const radios = { version: 1, station: "bilibili", radios: [] };
     try {
       const def = { id: "default", name: "bilibili", shuffle: true, allow_long: false, sources: [] };
       for (const line of Deno.readTextFileSync(YT_TXT).split(/\r?\n/)) {
@@ -63,11 +67,14 @@ function biliCookieHeader() {
     return parts.length ? parts.join("; ") : "";
   } catch { return ""; }
 }
-const biliHeadersFull = () => ({
-  "Referer": "https://www.bilibili.com",
-  "User-Agent": UA,
-  ...(biliCookieHeader() ? { "Cookie": biliCookieHeader() } : {}),
-});
+const biliHeadersFull = () => {
+  const c = biliCookieHeader();
+  return {
+    "Referer": "https://www.bilibili.com",
+    "User-Agent": UA,
+    ...(c ? { "Cookie": c } : {}),
+  };
+};
 
 async function biliNav() {
   const r = await fetch("https://api.bilibili.com/x/web-interface/nav", { headers: biliHeadersFull() });
@@ -152,13 +159,33 @@ async function sourceSongs(url) {
 async function handler(req) {
   const url = new URL(req.url);
   const send = (code, body, type = "application/json; charset=utf-8") =>
-    new Response(body, { status: code, headers: { "content-type": type, "access-control-allow-origin": "*" } });
+    new Response(body, { status: code, headers: { "content-type": type, "cache-control": "no-store", "access-control-allow-origin": "*" } });
 
   if (req.method === "OPTIONS") return send(204, "");
 
   if (url.pathname === "/" || url.pathname === "/index.html") {
     const html = await Deno.readTextFile(new URL("./index.html", import.meta.url));
     return send(200, html, "text/html; charset=utf-8");
+  }
+  // Tiny inline tab icon, so the browser stops asking for /favicon.ico.
+  if (url.pathname === "/favicon.ico" || url.pathname === "/favicon.svg") {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0a84ff"/><stop offset=".55" stop-color="#5e5ce6"/><stop offset="1" stop-color="#bf5af2"/></linearGradient></defs><rect width="24" height="24" rx="6" fill="url(#g)"/><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><path d="M6 10h12v7.5A1.5 1.5 0 0 1 16.5 19h-9A1.5 1.5 0 0 1 6 17.5z"/><path d="M9.5 19 17.5 6"/><circle cx="9.6" cy="14.4" r="2"/></g></svg>';
+    return send(200, svg, "image/svg+xml");
+  }
+  // Read-only environment probe for the UI status pill (never touches any file).
+  if (url.pathname === "/api/info") {
+    const has = (p) => { try { Deno.statSync(p); return true; } catch { return false; } };
+    let writable = true;
+    try { const s = Deno.statSync(JSON_PATH); writable = !s.readonly; } catch { writable = true; }
+    return send(200, JSON.stringify({
+      data: DATA,
+      json: JSON_PATH,
+      cookies: has(COOKIE_TXT),
+      radios: has(JSON_PATH),
+      writable,
+      ytDlp: has(DATA + "\\tools\\yt-dlp.exe"),
+      version: 2,
+    }));
   }
   if (url.pathname === "/api/radios" && req.method === "GET") return send(200, JSON.stringify(readRadios()));
   if (url.pathname === "/api/radios" && req.method === "POST") {
@@ -197,8 +224,26 @@ async function handler(req) {
       const data = await Deno.readFile(DATA + "\\" + file);
       const ext = (file.split(".").pop() || "").toLowerCase();
       const type = ext === "png" ? "image/png" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "application/octet-stream";
-      return new Response(data, { headers: { "content-type": type, "access-control-allow-origin": "*" } });
+      return new Response(data, { headers: { "content-type": type, "cache-control": "no-store", "access-control-allow-origin": "*" } });
     } catch { return send(404, "not found", "text/plain"); }
+  }
+  // Cover thumbnails proxied for the browser: i0/i1/i2.hdslb.com refuses cross-site <img> loads
+  // (hotlink protection / tracker blocking), so the page asks us instead. Read-only, host-pinned
+  // to bilibili's own CDN, https only on the way out.
+  if (url.pathname === "/api/img") {
+    let target = null;
+    try { target = new URL(url.searchParams.get("url") || ""); } catch {}
+    const okHost = target && (/(^|\.)hdslb\.com$/i.test(target.hostname) || /(^|\.)bilibili\.com$/i.test(target.hostname));
+    if (!target || !okHost || (target.protocol !== "https:" && target.protocol !== "http:"))
+      return send(400, JSON.stringify({ error: "url not allowed" }));
+    target.protocol = "https:";
+    try {
+      const r = await fetch(target, { headers: { "Referer": "https://www.bilibili.com", "User-Agent": UA } });
+      if (!r.ok) return send(502, JSON.stringify({ error: "upstream " + r.status }));
+      const buf = new Uint8Array(await r.arrayBuffer());
+      const type = (r.headers.get("content-type") || "image/jpeg").split(";")[0];
+      return new Response(buf, { headers: { "content-type": type, "cache-control": "public, max-age=86400", "access-control-allow-origin": "*" } });
+    } catch (e) { return send(502, JSON.stringify({ error: String(e.message || e) })); }
   }
   if (url.pathname === "/api/bili/view") {
     try { return send(200, JSON.stringify(await biliView(url.searchParams.get("bvid") || ""))); }

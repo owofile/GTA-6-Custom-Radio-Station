@@ -843,6 +843,8 @@ bool bridge_draw(const fm::UiBridge* b)
         sh = (float)g_sc_h.load();
     }
     fm::nowplaying_draw(b, sw, sh);
+    // CN edition: the current playlist's card (cover + name), bottom-left while the wheel is open.
+    fm::nowplaying_playlist_draw(b, sw, sh, s.playlist_card);
 
     float vol_k = 0.f;
     if (s.vol_ms) {

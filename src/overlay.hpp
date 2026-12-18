@@ -162,6 +162,9 @@ struct OverlayState {
     float np_x = 0.0165f, np_y = 0.695f;
     // Controls box (bottom left) while the radio wheel is open: title and (action, buttons) rows.
     bool wheel_open = false;
+    // CN edition: the playlist card (cover + name) shows bottom-left while the wheel is open,
+    // independently of show_controls.
+    bool playlist_card = false;
     bool xbox_names = false;      // button labels: Xbox (LT/RT) instead of PlayStation (L2/R2)
     int game_w = 0, game_h = 0;   // the game's output size (VISE's overlay draws in it); 0 = use the window
     std::string controls_title;

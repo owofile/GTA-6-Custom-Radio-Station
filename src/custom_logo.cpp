@@ -254,6 +254,11 @@ constexpr uint64_t kMemorySource = 1ull << 22;
 constexpr uintptr_t kGetFactoryIatRva = 0x6793FB8;
 constexpr uint64_t kLogoOffset = 0xDE2B600;
 constexpr uint32_t kLogoPacked = 55167;
+// CN edition: the second radio's own logo slot (ICON_DONOR, a hidden station next to Thrillbilly
+// in ttdb_ui.ttpf). Radio 1 borrows this slot so the two radios show different pictures. Found by
+// probe: it is not preloaded with the wheel logos; the game reads it when the radio is shown.
+constexpr uint64_t kLogoOffset2 = 0xDE33D00;
+constexpr uint32_t kLogoPacked2 = 26900;
 constexpr GUID kFactoryIid = {0x62959D11, 0xD45F, 0x4884, {0xA0, 0xA3, 0xF7, 0x86, 0x2E, 0xA2, 0x43, 0xAE}};
 constexpr int kOpenFileSlot = 4, kCreateQueueSlot = 10, kEnqueueSlot = 3;
 
@@ -268,6 +273,19 @@ using EnqueueFn = void (*)(void*, const DsRequest*);
 std::atomic<std::shared_ptr<const std::vector<uint8_t>>> g_picture;
 std::atomic<std::shared_ptr<const std::vector<uint8_t>>> g_picture_prev;
 std::atomic<std::shared_ptr<const std::vector<uint8_t>>> g_default_picture;   // set once at init, before the hooks
+std::atomic<std::shared_ptr<const std::vector<uint8_t>>> g_icon2;             // radio 1's own wheel icon
+// CN edition: the current playlist's cover. When set it wins over the song cover for the DE2B600 slot
+// (the single radio's wheel cell), so the wheel icon follows the playlist, not the song.
+std::atomic<std::shared_ptr<const std::vector<uint8_t>>> g_playlist_picture;
+// CN probe: solid red card for the DE33D00 slot, so the user can see which wheel cell uses it.
+// Remove once that slot's station is identified.
+std::atomic<std::shared_ptr<const std::vector<uint8_t>>> g_red_picture;
+// CN probe: numbered cards replacing the preloaded radio logos (0x105xxxxx..0x106xxxxx) so the
+// user can report which numbered card the ICON_DONOR slot shows. Remove once located.
+std::vector<std::shared_ptr<const std::vector<uint8_t>>> g_numbers;
+std::atomic<bool> g_numbers_ready{false};
+std::atomic<int> g_num_seq{0};
+std::atomic<int> g_num_logged{0};
 std::atomic<OpenFileFn> g_open_file{nullptr};
 std::atomic<EnqueueFn> g_enqueue{nullptr};
 void** g_open_file_slot = nullptr;
@@ -298,28 +316,42 @@ HRESULT hooked_open_file(void* factory, const wchar_t* path, const GUID* iid, vo
     return hr;
 }
 
-// 0: not the texture; 1: the texture's request from a known ttdb_ui.ttpf; 2: from a file not seen opened.
+// 0: not one of ours; 1: the Thrillbilly slot (radio 0); 2: the ICON_DONOR slot (radio 1).
+// Matched by offset + packed size + destination size alone. The two slots are unique in the UI
+// pool, and the ICON_DONOR slot's request does not always carry a file object we saw opened (it
+// comes through a different handle), so a source check would reject it.
 int logo_request(const DsRequest& r)
 {
-    if (r.offset != kLogoOffset || r.source_size != kLogoPacked || r.destination_size != kTexBytes) return 0;
+    if (r.destination_size != kTexBytes) return 0;
     if (r.options & (kMemorySource | kPageDestination | kBcpack) || !(r.options & kZlib)) return 0;
-    bool any_known = false;
-    for (auto& slot : g_ui_files) {
-        void* f = slot.load();
-        if (!f) break;
-        any_known = true;
-        if (f == r.source) return 1;
-    }
-    return any_known ? 0 : 2;
+    if (r.offset == kLogoOffset && r.source_size == kLogoPacked) return 1;
+    if (r.offset == kLogoOffset2 && r.source_size == kLogoPacked2) return 2;
+    return 0;
 }
 
 void hooked_enqueue(void* queue, const DsRequest* request)
 {
     const EnqueueFn next = g_enqueue.load();
     if (!g_seen_read.exchange(true)) g_log("logo: the game's DirectStorage reads now pass through the plugin");
-    if (request && request->offset == kLogoOffset) {
+    // CN probe: log every 256x256 logo texture read so we can map wheel logo pointers to their
+    // ttdb_ui.ttpf offsets (needed for per-radio station icons). Remove once the mapping is known.
+    static std::atomic<int> g_probe{0};
+    if (request && request->destination_size == kTexBytes && !(request->options & kMemorySource) &&
+        g_probe.fetch_add(1) < 4096)
+        g_log("logo-probe: offset=%llX packed=%u dest=%p src=%p",
+              (unsigned long long)request->offset, request->source_size, request->destination, request->source);
+    if (request && (request->offset == kLogoOffset || request->offset == kLogoOffset2)) {
         if (const int how = logo_request(*request)) {
-            const auto pic = g_picture.load();
+            // CN edition: the single radio's cell (DE2B600, how==1) shows the current playlist's
+            // cover when one is set, else the song cover / default logo. The DE33D00 slot (how==2)
+            // is no longer used (the second wheel radio is gone); keep the probe card harmless.
+            std::shared_ptr<const std::vector<uint8_t>> pic;
+            if (how == 1) {
+                pic = g_playlist_picture.load();
+                if (!pic) pic = g_picture.load();
+            } else {
+                pic = g_red_picture.load();
+            }
             if (!pic) { next(queue, request); return; }
             DsRequest mine = *request;
             mine.options = (request->options & ~kZlib) | kMemorySource;
@@ -328,11 +360,10 @@ void hooked_enqueue(void* queue, const DsRequest* request)
             mine.source_size = uint32_t(kTexBytes);
             mine.intermediate_size = 0;
             if (g_swapped.fetch_add(1) < 4)
-                g_log("logo: the game is loading the logo texture; it gets your picture%s",
-                      how == 2 ? " (the pool file was opened before the plugin started; matched by position)" : "");
+                g_log("logo: the game is loading the logo texture; it gets your picture (radio %d)", how - 1);
             else
-                g_log("logo: the game loaded the logo texture again (#%d); it gets your picture%s",
-                      g_swapped.load(), how == 2 ? " (matched by position)" : "");
+                g_log("logo: the game loaded the logo texture again (#%d); it gets your picture (radio %d)",
+                      g_swapped.load(), how - 1);
             next(queue, &mine);
             return;
         }
@@ -344,6 +375,28 @@ void hooked_enqueue(void* queue, const DsRequest* request)
             g_log("logo: a read near the logo's position (offset %llX, %u -> %u bytes, options %llX); left alone",
                   (unsigned long long)request->offset, request->source_size, request->destination_size,
                   (unsigned long long)request->options);
+    }
+    // CN probe: the ~49 station logos the game preloads at startup live at 0x105xxxxx..0x106xxxxx
+    // (packed 15-29 KB). Replace each, in load order, with a numbered card. The ICON_DONOR slot
+    // (radio 1) is one of these, so the user can report the card number it shows. Remove once located.
+    if (request && g_numbers_ready.load() &&
+        request->offset >= 0x10500000 && request->offset <= 0x10690000 &&
+        request->source_size >= 15000 && request->destination_size == kTexBytes) {
+        const int idx = g_num_seq.fetch_add(1);
+        if (idx >= 0 && idx < (int)g_numbers.size()) {
+            const auto& pic = g_numbers[idx];
+            DsRequest mine = *request;
+            mine.options = (request->options & ~kZlib) | kMemorySource;
+            mine.source = pic->data();
+            mine.offset = 0;
+            mine.source_size = uint32_t(kTexBytes);
+            mine.intermediate_size = 0;
+            if (g_num_logged.fetch_add(1) < 8)
+                g_log("logo: preloaded radio logo #%d (offset %llX) -> numbered card", idx + 1,
+                      (unsigned long long)request->offset);
+            next(queue, &mine);
+            return;
+        }
     }
     next(queue, request);
 }
@@ -503,6 +556,77 @@ std::vector<uint8_t> encode_rgba_tiled(const std::vector<uint8_t>& rgba)
             encode_block(px, &tiled[tiled_offset(bx, by)]);
         }
     return tiled;
+}
+
+// CN probe: a 256x256 white card with the number `n` in black (to locate the ICON_DONOR texture).
+// Returns RGBA, matching what encode_rgba_tiled expects.
+std::vector<uint8_t> make_number_rgba(int n)
+{
+    const int W = kSize, H = kSize;
+    std::vector<uint8_t> bgra(size_t(W) * H * 4);
+    HDC screen = GetDC(nullptr);
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateCompatibleBitmap(screen, W, H);
+    HGDIOBJ old = SelectObject(dc, bmp);
+    RECT r{0, 0, W, H};
+    FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    wchar_t t[16];
+    _snwprintf_s(t, _countof(t), _TRUNCATE, L"%d", n);
+    HFONT font = CreateFontW(190, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                             DEFAULT_PITCH | FF_DONTCARE, L"Arial");
+    HGDIOBJ oldfont = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(0, 0, 0));
+    DrawTextW(dc, t, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = W;
+    bmi.bmiHeader.biHeight = -H;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    GetDIBits(dc, bmp, 0, H, bgra.data(), &bmi, DIB_RGB_COLORS);
+    SelectObject(dc, oldfont);
+    SelectObject(dc, old);
+    DeleteObject(font);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    ReleaseDC(nullptr, screen);
+    std::vector<uint8_t> rgba(size_t(W) * H * 4);
+    for (size_t i = 0; i < size_t(W) * H; ++i) {
+        rgba[i * 4 + 0] = bgra[i * 4 + 2];   // B -> R
+        rgba[i * 4 + 1] = bgra[i * 4 + 1];   // G
+        rgba[i * 4 + 2] = bgra[i * 4 + 0];   // R -> B
+        rgba[i * 4 + 3] = 255;               // opaque
+    }
+    return rgba;
+}
+
+// CN probe: encode cards 1..64 so the preloaded radio logos can be replaced in load order. Called
+// once from custom_logo_start (before the hooks and the game's logo preload), so the cards are
+// ready by the time the preloaded reads arrive.
+void build_number_icons()
+{
+    if (g_numbers_ready.load()) return;
+    g_numbers.reserve(64);
+    for (int n = 1; n <= 64; ++n) {
+        auto rgba = make_number_rgba(n);
+        g_numbers.push_back(std::make_shared<const std::vector<uint8_t>>(encode_rgba_tiled(rgba)));
+    }
+    g_numbers_ready = true;
+    g_log("logo: %d numbered probe cards ready", (int)g_numbers.size());
+    // CN probe: the DE33D00 slot gets a solid red card this run, so the user can tell which wheel
+    // cell uses it. Remove once that slot's station is identified.
+    std::vector<uint8_t> red(size_t(kSize) * kSize * 4);
+    for (size_t i = 0; i < size_t(kSize) * kSize; ++i) {
+        red[i * 4 + 0] = 255;
+        red[i * 4 + 1] = 0;
+        red[i * 4 + 2] = 0;
+        red[i * 4 + 3] = 255;
+    }
+    g_red_picture = std::make_shared<const std::vector<uint8_t>>(encode_rgba_tiled(red));
+    g_log("logo: red probe card ready for the DE33D00 slot");
 }
 
 // Decode an image held in memory (a downloaded cover) to full-size RGBA + its dimensions.
@@ -670,6 +794,49 @@ std::vector<uint8_t> custom_logo_encode(const std::wstring& image_path, std::str
     return encode_rgba_tiled(rgba);
 }
 
+// CN edition: a radio's own wheel icon. Radio 1 borrows the ICON_DONOR logo slot (see the hooks),
+// so the picture is encoded in a worker thread (the BC7 encoder is slow) and handed to that slot.
+// Radio 0 keeps following the song's cover; radios past 1 have no slot of their own yet.
+bool custom_logo_set_radio_icon(int radio_index, const std::wstring& path)
+{
+    if (radio_index != 1) return false;
+    if (!g_thread.joinable()) { g_log("logo: station icon for radio %d ignored (logo inactive)", radio_index); return false; }
+    std::thread([radio_index, path] {
+        std::string error;
+        auto pic = std::make_shared<const std::vector<uint8_t>>(custom_logo_encode(path, error));
+        if (pic->empty()) {
+            g_log("logo: station icon for radio %d failed: %s", radio_index, error.c_str());
+            return;
+        }
+        g_icon2 = pic;
+        g_log("logo: station icon for radio %d is ready (%zu bytes)", radio_index, pic->size());
+    }).detach();
+    return true;
+}
+
+// CN edition (one radio, several playlists): the current playlist's cover on the single wheel cell.
+// An empty path falls back to the radio's default logo (logo.png), not the song cover; a playlist
+// without its own cover keeps the radio's identity on the cell.
+void custom_logo_set_playlist_icon(const std::wstring& path)
+{
+    if (!g_thread.joinable()) { g_log("logo: playlist icon ignored (logo inactive)"); return; }
+    if (path.empty()) {
+        g_playlist_picture = g_default_picture.load();   // the default logo; may be null
+        g_log("logo: playlist has no cover; the wheel shows the default logo");
+        return;
+    }
+    std::thread([path] {
+        std::string error;
+        auto pic = std::make_shared<const std::vector<uint8_t>>(custom_logo_encode(path, error));
+        if (pic->empty()) {
+            g_log("logo: playlist icon failed: %s", error.c_str());
+            return;
+        }
+        g_playlist_picture = pic;
+        g_log("logo: playlist icon is ready (%zu bytes)", pic->size());
+    }).detach();
+}
+
 // The cover bytes (PNG/JPG/...) center-cropped to a square, scaled to 256x256, as 32bpp RGBA.
 bool custom_logo_decode_memory(const std::vector<uint8_t>& image, std::vector<uint8_t>& rgba, std::string& error)
 {
@@ -724,6 +891,9 @@ bool custom_logo_start(LogFn log, const std::wstring& image_path)
     g_log = log;
     g_stop = false;
     g_cover_quit = false;
+    // CN probe: build the numbered cards before the game preloads the station logos, so the
+    // preloaded reads get replaced in load order. Remove once the ICON_DONOR slot is located.
+    build_number_icons();
     g_thread = std::thread(worker, image_path);
     g_cover_thread = std::thread(cover_worker);
     return true;

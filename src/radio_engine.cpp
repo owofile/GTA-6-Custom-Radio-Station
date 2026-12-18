@@ -996,7 +996,10 @@ void RadioEngine::publish_title(const std::string& text, const std::string& song
     }
     // A new song (or source): let the logo follow its cover and the popup show it. Called without the
     // title lock so the listener (a request into the logo worker) can't deadlock against a now_playing() reader.
-    if (song_id_listener_) song_id_listener_(new_id, new_title, new_artist, user_switched_.load());
+    // Consume the flag: the user's skip shows exactly one popup; the auto-plays that follow (next
+    // song, station restore) report user=false again. (Before, the flag was only ever set and never
+    // cleared, so after the first skip every auto-play popped up too.)
+    if (song_id_listener_) song_id_listener_(new_id, new_title, new_artist, user_switched_.exchange(false));
 }
 
 NowPlaying RadioEngine::now_playing() const

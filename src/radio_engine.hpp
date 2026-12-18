@@ -112,6 +112,11 @@ public:
     void         set_song_id_listener(std::function<void(const std::string&, const std::string&, const std::string&, bool)> cb)
     { song_id_listener_ = std::move(cb); }
 
+    // CN: the user switched the playlist (one radio, several playlists). The next song the engine
+    // reports then counts as user-requested, so the popup shows it — a playlist switch is a real
+    // "I want to hear that" action, not an auto-play.
+    void         mark_user_switch() { user_switched_.store(true); }
+
 private:
     void worker();
     void publish_title(const std::string& text, const std::string& song, const std::string& artist,

@@ -10,6 +10,9 @@
 > 此时改 `youtube.txt` 不再热载。AI 应改 `radios.json` 里对应电台的 `sources`（需**完全重启游戏**生效），
 > 或直接建议用户用外部工具 `radio-tool.cmd`。格式与用法见
 > [CN-RADIO-RADIOS.md](CN-RADIO-RADIOS.md)。没有 `radios.json` 时照本文走 `youtube.txt`（1-2 秒热载）。
+>
+> **复合电台（一个电台名 + 若干歌单）的模型与切歌单排障**（X 键、wheel-tuned 拉回、preset 覆盖等）
+> 见 [CN-RADIO-PLAYLISTS.md](CN-RADIO-PLAYLISTS.md)——改这个 fork 前先读那篇。
 
 - 文件位置（数据目录）：`<游戏目录>\bin\plugins\gta6-custom-radio\youtube.txt`
   - 本机：`D:\game\shinen-amd\bin\plugins\gta6-custom-radio\youtube.txt`

@@ -54,6 +54,8 @@
 - **来源 = youtube.txt 一行**（或菜单粘贴），每个来源 add_station 成一个 Custom 下的源。`youtube=true` 的源歌曲来自 `set_tracks()`（yt-dlp 拉取）。
 - **源生命周期**：文件改动 1-2 秒内热生效（queue_youtube_read / reload_youtube_txt）；`set_station_off` 下线不移索引。
 - **切换**：来源切换键（xbox 长按 Menu/View 4s；键盘 PGDN/PGUP）。
+- **CN 版复合电台**：一个电台（`station` 名）里 N 个歌单，每歌单 = 一个 engine Station，
+  切歌单 = `select_station`（X 键 / PGDN / hold Menu-View）。详见 [CN-RADIO-PLAYLISTS.md](CN-RADIO-PLAYLISTS.md)。
 
 ---
 
@@ -160,11 +162,21 @@ scripts\fonts\                     Barlow（g_font_times 数字 fallback）
 - **播放不落盘**：未缓存的歌由 `PcmProcess::start` 流式喂 ffmpeg（`-f bestaudio/best -o -`），不写缓存——所以跳过缓存不影响播放，只省空间。
 - 实测：清理前缓存 575MB（含 157MB 原声集 + 87MB `.part` 残留），清理后 34.2MB 全是 ≤6 分钟短歌。
 
-### 9.6 多电台（radios.json + 外部工具）
+### 9.6 复合电台（radios.json v2 + 外部工具）
 
-- **模型**：`radios.json`（数据目录）里 `radios[]`，每个电台独立 `name`/`cover`/`shuffle`/`allow_long`/`sources[]`。没有该文件时用 `youtube.txt` 作默认电台（`src/radios.cpp` 的 `load_radios`，含迁移）。
-- **wheel 电台级**：每电台 = 一个 `Station`（`src/plugin.cpp` 加载循环），wheel 上一电台一格。曲库 = 该电台所有来源合并（`RadioEngine::append_tracks`，多来源去重合并，`yt_start` 回调改用它，避免后一个来源覆盖前一个）。
-- **外部工具**：`package/radio-tool/server.js`（Deno 后端，代理 B站 API + 读/写 radios.json + 封面上传）+ `index.html`（前端）+ `radio-tool.cmd`（双击启动，开 `127.0.0.1:8787`）。纯 HTML 直连 B站被 CORS 拦，后端带 `cookies.txt` 的 SESSDATA。**来源展开**：`/api/source/songs` 把来源列成歌曲（B站收藏夹翻页全列/单视频走 API，网易云等走 `yt-dlp --flat-playlist` 兜底），前端每来源"歌单"按钮展开显示标题+时长，>360s 标注"将被跳过"。
-- **生效时机**：`radios.json` 存在时，运行期改 `youtube.txt` 不热载（`reload_youtube_txt` 直接返回）——按"先外部设定、再进游戏"逻辑，改 `radios.json` 需完全重启。
-- **阶段1 存储不生效**：`shuffle` / `cover` 写入 radios.json 但 wheel 播放仍全局设置。`allow_long` 已生效（豁免 6 分钟过滤 + 长视频流式）。阶段2 再做 per-radio shuffle/封面。
-- **json 布尔注意**：`json_lite` 的 `n()` 只读 `Kind::Num`，布尔（`Kind::Bool`）要按 kind 判断（`radios.cpp` 的 `bool_of`），否则 `true` 读成 0。
+- **模型（v2）**：顶层 `station` = 电台名（wheel 单格），`radios[]` = 歌单列表。每个歌单独立
+  `name`/`cover`/`shuffle`/`allow_long`/`sources[]`/`songs[]`。没有该文件时用 `youtube.txt`
+  作默认歌单（`src/radios.cpp` 的 `load_radios`，含迁移；v1 无 `station` 回退 `radios[0].name`）。
+- **每歌单 = 一个 `Station`**（`src/plugin.cpp` 加载循环 `g_radio_station[i]` = engine station index），
+  切歌单 = `select_station`。曲库 = 该歌单所有来源合并（`RadioEngine::append_tracks`，多来源去重）。
+- **wheel 单格**：只推 `station` 名（`wheel_setup_radios`），歌单不占 wheel 格。
+- **切歌单**：X 键（列表打开时，`pad_combo(XINPUT_GAMEPAD_X) && session.visible`）+ 键盘 PGDN/PGUP +
+  hold Menu/View（仅列表开）。`switch_playlist(dir)` → `select_station` + `apply_playlist`。
+- **外部工具**：`package/radio-tool/server.js`（Deno 后端，代理 B站 API + 读/写 radios.json + 封面上传）
+  + `index.html`（前端）+ `radio-tool.cmd`（双击启动，开 `127.0.0.1:8787`）。带 `cookies.txt` 的 SESSDATA。
+- **生效时机**：`radios.json` 存在时改 `youtube.txt` 不热载；改 `radios.json` 需完全重启。
+- **json 布尔注意**：`json_lite` 的 `n()` 只读 `Kind::Num`，布尔（`Kind::Bool`）要按 kind 判断
+  （`radios.cpp` 的 `bool_of`），否则 `true` 读成 0。
+- **排障经验（重要）**：所有踩过的坑与根因（X 键 preset 覆盖、wheel-tuned 拉回导致
+  "UI 变歌没变"、select_station 返回 false、SDL 映射、hold 放宽误截游戏键等）见
+  [CN-RADIO-PLAYLISTS.md](CN-RADIO-PLAYLISTS.md) §4——**改这个 fork 先读那节**。

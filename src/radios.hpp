@@ -32,7 +32,12 @@ struct Radio {
 // Parses radios.json. On a parse error returns false and fills err. When the file is missing (or
 // has no radios), builds a single default radio named default_name from youtube.txt (one source per
 // line) so existing setups keep working. A radio without sources is kept (it just plays nothing).
+//
+// CN edition (one radio, several playlists): the top-level "station" field is the radio's name (the
+// one wheel cell); "radios" is the playlist list, each with its own cover / sources / songs. When
+// station is absent (a v1 file), it falls back to radios[0].name, then to default_name.
 bool load_radios(const std::wstring& json_path, const std::wstring& yt_txt_path,
-                 const std::wstring& default_name, std::vector<Radio>& out, std::string* err = nullptr);
+                 const std::wstring& default_name, std::vector<Radio>& out,
+                 std::wstring* station_name = nullptr, std::string* err = nullptr);
 
 } // namespace fm

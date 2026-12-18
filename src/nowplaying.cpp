@@ -48,6 +48,11 @@ std::atomic<bool> g_show{false};
 std::atomic<unsigned long long> g_start_ms{0};
 std::atomic<unsigned> g_seq{0};   // the card file's number; a fresh file name each song (VISE caches textures by path)
 
+// CN edition (one radio, several playlists): the current playlist's card file (scripts-relative),
+// built in a worker thread by nowplaying_playlist and drawn bottom-left while the wheel is open.
+// The file name follows the sequence number (playlist_N.png); 0 = none ready yet.
+std::atomic<unsigned> g_playlist_seq{0};
+
 // Card layout (pixels). The PNG is drawn scaled; keep the aspect ratio here. The popup is meant to
 // be unobtrusive: about a quarter of a 1920-wide window, top right.
 constexpr int kImgW = 460, kImgH = 118;
@@ -192,8 +197,13 @@ void composite_cover(uint8_t* dst, int dstw, int dsth, int stride, const std::ve
             }
             uint8_t* d = dst + ((size_t)y * stride + x) * 4;
             const unsigned al = c[3];
-            for (int ch = 0; ch < 3; ++ch)
-                d[ch] = uint8_t((c[ch] * al + d[ch] * (255 - al)) / 255);
+            // The cover is RGBA (R first) but the DIB and the saved PNG are BGRA, so the cover's red
+            // and blue channels must trade places; writing them straight through swapped them and
+            // tinted the cover. GDI writes the text and background itself in COLORREF (BGRA), so only
+            // the cover area was off — exactly the "colour is not quite right" the user saw.
+            d[0] = uint8_t((c[2] * al + d[0] * (255 - al)) / 255);   // cover blue -> B slot
+            d[1] = uint8_t((c[1] * al + d[1] * (255 - al)) / 255);   // green unchanged
+            d[2] = uint8_t((c[0] * al + d[2] * (255 - al)) / 255);   // cover red -> R slot
             d[3] = 255;
         }
     }
@@ -336,9 +346,13 @@ void worker()
                     } else if (g_log) g_log("now playing: cover download failed for '%s'", id.c_str());
                 }
             } else {
-                // No title, no artist, no cover from the API: an empty popup is useless, skip it.
-                if (g_log) g_log("now playing: view API failed for '%s', skipping popup", id.c_str());
-                continue;
+                // CN: a failed view API must not drop the popup — the song still changed and the
+                // user wants to know what is playing. Fall back to the local title (or the id) and
+                // the default cover rather than showing nothing.
+                if (g_log) g_log("now playing: view API failed for '%s', using fallback title", id.c_str());
+                if (title.empty()) title = id;
+                artist.clear();
+                cover.clear();
             }
         } else if (is_youtube_id(id)) {
             // maxresdefault.jpg 404s for many songs; fall back to hqdefault.jpg (always there).
@@ -419,8 +433,9 @@ void nowplaying_on_song(const std::string& id, const std::string& fallback_title
     // empty id is an engine prompt ("no songs yet"), not a song.
     if (!user_initiated) return;
     if (id.empty()) return;
-    if (g_last_id == id) return;
-    g_last_id = id;
+    // CN: no last-id dedup — returning to the same song (playlist A -> B -> A, or next then prev
+    // back to the same track) must pop up too. The engine's consume-once switch flag below already
+    // stops an auto-play from re-showing the same song.
     g_id = id;
     g_title = fallback_title;
     g_artist = fallback_artist;
@@ -444,6 +459,63 @@ void nowplaying_draw(const UiBridge* b, float win_w, float win_h)
     char name[64];
     std::snprintf(name, sizeof(name), "now_playing_%u.png", g_seq.load());
     b->draw_image(b->ctx, name, x, y, w, h, 1.f, 1.f, 1.f, alpha);
+}
+
+// ---- CN edition: the playlist card (cover + playlist name), bottom-left while the wheel is open ----
+
+void nowplaying_playlist(const std::wstring& name, const std::wstring& cover_path)
+{
+    if (g_scripts.empty()) return;
+    std::thread([name, cover_path] {
+        try {
+            std::vector<uint8_t> cover;
+            if (!cover_path.empty()) {
+                std::vector<uint8_t> bytes;
+                if (read_file(cover_path, bytes)) {
+                    std::string err;
+                    if (!custom_logo_decode_memory(bytes, cover, err) && g_log)
+                        g_log("now playing: playlist cover decode failed: %s", err.c_str());
+                } else if (g_log) {
+                    g_log("now playing: playlist cover '%s' unreadable; using the default",
+                          narrow(cover_path).c_str());
+                }
+            }
+            if (cover.empty()) cover = g_default;
+            const std::vector<uint8_t> card = render_card(cover.empty() ? nullptr : &cover, name, L"");
+            if (card.empty()) { if (g_log) g_log("now playing: playlist card render failed for '%s'", narrow(name).c_str()); return; }
+            const std::wstring tmp = g_scripts + L"\\playlist.tmp.png";
+            if (!save_png(tmp, kImgW, kImgH, card)) { if (g_log) g_log("now playing: playlist card save failed"); return; }
+            // A fresh file name each playlist: VISE caches the texture by path (same trick as the song card).
+            const unsigned seq = ++g_playlist_seq;
+            const std::wstring fn = L"playlist_" + std::to_wstring(seq) + L".png";
+            MoveFileExW(tmp.c_str(), (g_scripts + L"\\" + fn).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+            if (seq >= 2) DeleteFileW((g_scripts + L"\\playlist_" + std::to_wstring(seq - 2) + L".png").c_str());
+            if (g_log) g_log("now playing: playlist card '%s' ready (%s)", narrow(name).c_str(), narrow(fn).c_str());
+        } catch (...) {
+            if (g_log) g_log("now playing: playlist card failed for '%s'", narrow(name).c_str());
+        }
+    }).detach();
+}
+
+std::string nowplaying_playlist_file()
+{
+    const unsigned seq = g_playlist_seq.load();
+    return seq ? "playlist_" + std::to_string(seq) + ".png" : std::string();
+}
+
+void nowplaying_playlist_draw(const UiBridge* b, float win_w, float win_h, bool show)
+{
+    if (!b || !b->draw_image) return;
+    const unsigned seq = g_playlist_seq.load();
+    if (!show || !seq) return;
+    const float scale = std::min(1.f, win_w / 1280.f);
+    const float w = kImgW * scale, h = kImgH * scale;
+    // Top-left: the bottom-left column is the map / GPS / controls box and the bottom-right the
+    // vehicle stats, so top-left is the one free corner. (The song popup mirrors at top-right.)
+    const float x = 24.f * scale, y = 24.f * scale;
+    char name[64];
+    std::snprintf(name, sizeof(name), "playlist_%u.png", seq);
+    b->draw_image(b->ctx, name, x, y, w, h, 1.f, 1.f, 1.f, 1.f);
 }
 
 } // namespace fm

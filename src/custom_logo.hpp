@@ -18,6 +18,19 @@ namespace fm {
 bool custom_logo_start(LogFn log, const std::wstring& image_path);
 void custom_logo_stop();
 
+// CN edition: a radio's own wheel icon. Radio 1 (the second radio) borrows a second logo slot
+// (ICON_DONOR) instead of the Thrillbilly one radio 0 has; path is that radio's cover file (the
+// radios.json "cover" field, data-folder relative or absolute). Radio 0 keeps following the song's
+// cover. Returns false if that radio has no slot of its own. The picture is encoded in a worker
+// thread (the BC7 encoder is slow), so this returns before the icon is ready.
+bool custom_logo_set_radio_icon(int radio_index, const std::wstring& path);
+
+// CN edition (one radio, several playlists): the current playlist's cover, shown on the single
+// radio's wheel cell (the DE2B600 slot) ahead of the song cover. path is the playlist's cover file
+// (data-folder relative or absolute), or empty to go back to following the song. The BC7 encode runs
+// in a worker thread; this returns before the icon is ready. Non-blocking.
+void custom_logo_set_playlist_icon(const std::wstring& path);
+
 // Follows the song on the radio wheel: fetches the current video's cover (bilibili BV or YouTube id)
 // and shows it as Custom's logo, replacing the picture set by custom_logo_start. Empty id / local /
 // SoundCloud / Plex tracks put the default picture back. Non-blocking (a worker does the network and

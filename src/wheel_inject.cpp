@@ -25,6 +25,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -228,24 +229,54 @@ void ui_entry(LogFn L, uint32_t wheel)
     rd(g_obj + O_TAB_CNT + 2, &cap, 2);
     if (!tab0 || !cnt || cnt > 200) { L("wheel: ui table not as expected (%u)", cnt); return; }
 
+    // CN probe: dump the wheel's UI records (station hash + logo pointer) so we can map each
+    // station's logo to its texture offset. Remove once the per-radio icons are wired up.
+    for (uint16_t k = 0; k < cnt && k < 40; ++k) {
+        const uint32_t h = rd32(tab0 + k * 0x18u);
+        const uint64_t lg = rq(tab0 + k * 0x18u + 8);
+        L("wheel-ui: k=%u hash=%08X logo=%p", k, h, (void*)lg);
+    }
+
     // Logo: copied by value from another record (that record is not changed).
-    // station_icon = -1: the logo of the hidden station Custom is copied from (Thrillbilly Mud Club
-    // Radio, not on the wheel); custom_logo.cpp gives that texture the user's own logo.
-    uint32_t want = ICON_DONOR;
-    if (g_icon_slot == -1)
-        want = kTemplateStationHash;
-    else if (g_icon_slot > 0 && (uint32_t)g_icon_slot < wheel)
-        want = station_hash((uintptr_t)rq(g_obj + O_LIST + 8ull * (g_icon_slot - 1)));
+    // station_icon = -1: radio 0 keeps the hidden Thrillbilly slot (custom_logo.cpp gives that
+    // texture the user's own logo); every later radio borrows a different wheel station's logo so
+    // the radios show different pictures. station_icon = N: all radios use station N's logo.
     auto find_logo = [&](uint32_t hash) -> uint64_t {
         for (uint16_t i = 0; i < cnt; ++i)
             if (rd32(tab0 + i * 0x18u) == hash) return rq(tab0 + i * 0x18u + 8);
         return 0;
     };
-    uint64_t logo = find_logo(want);
-    if (!logo && want != ICON_DONOR) {
-        L("wheel: no logo for station %08X (station_icon=%d), using the default", want, g_icon_slot);
-        logo = find_logo(ICON_DONOR);
+    uint64_t donor = 0;   // the single logo when station_icon is set
+    if (g_icon_slot != -1) {
+        uint32_t want = ICON_DONOR;
+        if (g_icon_slot > 0 && (uint32_t)g_icon_slot < wheel)
+            want = station_hash((uintptr_t)rq(g_obj + O_LIST + 8ull * (g_icon_slot - 1)));
+        donor = find_logo(want);
+        if (!donor && want != ICON_DONOR) {
+            L("wheel: no logo for station %08X (station_icon=%d), using the default", want, g_icon_slot);
+            donor = find_logo(ICON_DONOR);
+        }
     }
+    std::vector<uint64_t> used_logos;   // logos already handed to a radio (keeps them distinct)
+    auto pick_clone_logo = [&](int i) -> uint64_t {
+        if (g_icon_slot != -1) return donor;              // explicit station_icon: one logo for all
+        const uint32_t want_hash = (i == 0) ? kTemplateStationHash : (i == 1) ? ICON_DONOR : 0;
+        if (want_hash) {
+            if (const uint64_t lg = find_logo(want_hash); lg) {
+                used_logos.push_back(lg);
+                return lg;
+            }
+        }
+        // Fallback (or radio 2+): the next wheel logo not already given to a radio.
+        for (uint16_t k = 0; k < cnt; ++k) {
+            const uint64_t lg = rq(tab0 + k * 0x18u + 8);
+            if (!lg) continue;
+            if (std::find(used_logos.begin(), used_logos.end(), lg) != used_logos.end()) continue;
+            used_logos.push_back(lg);
+            return lg;
+        }
+        return 0;
+    };
 
     // Count how many records we still have to append (some may already be present).
     int to_add = 0;
@@ -261,6 +292,7 @@ void ui_entry(LogFn L, uint32_t wheel)
             for (uint16_t k = 0; k < cnt; ++k)
                 if (rd32(tab0 + k * 0x18u) == g_hashes[i]) {
                     const uint32_t lbl = label_for(i);
+                    const uint64_t logo = pick_clone_logo(i);
                     wr(tab0 + k * 0x18u + 4, &lbl, 4);
                     if (logo) wr(tab0 + k * 0x18u + 8, &logo, 8);
                 }
@@ -285,6 +317,8 @@ void ui_entry(LogFn L, uint32_t wheel)
 
     for (int i = 0; i < (int)g_hashes.size(); ++i) {
         const uint32_t h = g_hashes[i], lbl = label_for(i);
+        const uint64_t logo = pick_clone_logo(i);
+        L("wheel-ui: clone %d hash=%08X label=%08X logo=%p", i, h, lbl, (void*)logo);
         bool present = false;
         for (uint16_t k = 0; k < cnt; ++k)
             if (rd32(tab + k * 0x18u) == h) { wr(tab + k * 0x18u + 4, &lbl, 4); if (logo) wr(tab + k * 0x18u + 8, &logo, 8); present = true; break; }
