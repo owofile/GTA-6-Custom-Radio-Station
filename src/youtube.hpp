@@ -21,6 +21,9 @@ inline bool soundcloud_track(const std::string& id)
 {
     return id.size() > 3 && id.rfind("sc-", 0) == 0 && id.find_first_not_of("0123456789", 3) == std::string::npos;
 }
+// CN edition: 6 minutes is a "song"; longer is a mix / OST / livestream. Long songs are streamed
+// (yt-dlp -> ffmpeg, no cache file, nothing to clean up) instead of downloaded whole.
+inline constexpr double kLongSongSec = 360;
 // The page yt-dlp reads a song from: a YouTube video, or a SoundCloud track.
 std::string yt_page_url(const std::string& id);
 
@@ -40,8 +43,9 @@ struct YtConfig {
 };
 
 // Starts a background thread: makes sure the tools are there, then lists every link and calls
-// on_list(index, tracks) for each (an empty list = the link failed; see radio.log).
-void yt_start(LogFn log, const YtConfig& cfg, std::vector<std::string> urls,
+// on_list(index, tracks) for each (an empty list = the link failed; see radio.log). allow_long is
+// parallel to urls: true = that source's radio may keep bilibili videos longer than 6 minutes.
+void yt_start(LogFn log, const YtConfig& cfg, std::vector<std::string> urls, std::vector<bool> allow_long,
               std::function<void(int, std::vector<YtTrack>)> on_list);
 void yt_stop();
 bool yt_started();
@@ -54,6 +58,9 @@ void yt_add(const std::string& url, std::function<void(std::vector<YtTrack>, std
 void yt_cache_init(const std::wstring& dir,int mb);
 void yt_set_cache_limit(int mb);
 void yt_pin_cache(const std::string& id,bool pin);
+// CN edition: record a song's length (a song added outside the sources, e.g. radio.songs). Long songs
+// stream instead of being downloaded whole, and the cache / preload skip them.
+void yt_note_duration(const std::string& id,double seconds);
 bool yt_tools_ready();
 // A finished cached copy of the song, if there is one.
 bool yt_cached(const std::string& id, std::wstring& path);

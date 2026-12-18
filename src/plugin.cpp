@@ -1970,7 +1970,7 @@ static std::string youtube_status(const std::string &key) {
 static void queue_youtube_read(const fm::Station &s,bool retry_tools=false) {
     const auto key=youtube_key(s.url);
     if (g_yt_tickets.count(key)) return;
-    if (!fm::yt_started()) fm::yt_start(&logf,yt_config(),{},[](int,std::vector<fm::YtTrack>){});
+    if (!fm::yt_started()) fm::yt_start(&logf,yt_config(),{},{} ,[](int,std::vector<fm::YtTrack>){});
     ++g_yt_reading;
     const auto ticket=g_yt_tickets[key]=++g_yt_ticket;
     const auto given=narrow(s.name);
@@ -3237,6 +3237,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     write_text_if_missing(dir + L"\\youtube.txt", kDefaultYoutube);
     std::vector<std::string> yt_urls;
     std::vector<int> yt_station;
+    std::vector<bool> yt_allow;   // parallel to yt_urls: that source's radio keeps >6 min bilibili videos
     g_data_dir = dir;
     g_lyrics.start(&logf, dir);
     g_yt_txt_time = file_time(dir + L"\\youtube.txt");
@@ -3263,6 +3264,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                 g_yt_station[key] = idx;
                 yt_station.push_back(idx);
                 yt_urls.push_back(src.url);
+                yt_allow.push_back(r.allow_long);
             }
             stations.push_back(std::move(s));
         }
@@ -3381,7 +3383,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         fm::game_feed_set_boost_db(g_cfg.music_boost);
     }
     if (!yt_urls.empty()) {
-        fm::yt_start(&logf, yt_config(), yt_urls, [yt_station](int i, std::vector<fm::YtTrack> t) {
+        fm::yt_start(&logf, yt_config(), yt_urls, yt_allow, [yt_station](int i, std::vector<fm::YtTrack> t) {
             // A radio has several sources resolving to the same station: append merges them all.
             if (i >= 0 && i < (int)yt_station.size()) g_engine.append_tracks(yt_station[i], std::move(t));
         });
@@ -3390,8 +3392,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     for (size_t i = 0; i < radios.size() && i < radio_station.size(); ++i) {
         if (radio_station[i] < 0 || radios[i].songs.empty()) continue;
         std::vector<fm::YtTrack> tracks;
-        for (const auto& song : radios[i].songs)
+        for (const auto& song : radios[i].songs) {
             tracks.push_back({song.id, song.title, "", song.duration});
+            fm::yt_note_duration(song.id, song.duration);   // long ones stream, not download whole
+        }
         g_engine.append_tracks(radio_station[i], std::move(tracks));
     }
     if (plex.on()) {

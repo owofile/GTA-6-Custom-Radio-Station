@@ -153,8 +153,9 @@ scripts\fonts\                     Barlow（g_font_times 数字 fallback）
 
 ### 9.5 缓存 / 长视频过滤（youtube.cpp）
 
-- **只留"歌"**：`list()` 构建来源后，对 B站 BV id 逐首查 view API 时长，**>360s（6分钟）当非歌曲剔除**（原声集/合集/直播/长混音），不进播放、不缓存。时长查询失败保守保留（宁多勿漏）。多 P 用对应页时长。`YtTrack.duration` 缓存到 track，避免重复查。
-- **单曲兜底**：`cacher()` 下载完成后 >200MB 删 + 跳过（防 YouTube/漏网长内容）。
+- **只留"歌"**：`list()` 构建来源后，对 B站 BV id 逐首查 view API 时长，**>360s（6分钟）当非歌曲剔除**（原声集/合集/直播/长混音），不进播放、不缓存。时长查询失败保守保留（宁多勿漏）。多 P 用对应页时长。`YtTrack.duration` 缓存到 track，避免重复查。某电台 `allow_long` 时**不剔除**，但照查时长（好让下面"长视频流式"判断生效）。
+- **长视频流式**（CN 新增）：>6 分钟（`kLongSongSec`，youtube.hpp）的歌/视频**一律不下载整段**——`YtSource` 直接 `PcmProcess` 流式（`yt-dlp -o -` → `pipe:0`），即点即播、缓冲 ~1MB、放完即弃、不占缓存。时长记进 `g_dur`（`note_duration`/`yt_note_duration`），缓存/预载据此跳过：`yt_prefetch`、`yt_preload`、`next_preload`、`cacher` 都过滤长内容。覆盖：B站 `allow_long` 电台、YouTube/网易云等非 B站长内容、工具里 `radio.songs` 手动加的长曲。
+- **单曲兜底**：`cacher()` 下载完成后 >200MB 删 + 跳过（防 YouTube/漏网长内容，正常已被流式拦截）。
 - **`.part` 残留清理（关键修复）**：旧 `prune_cache` 只认完整音频扩展名，`.part`/`.ytdl`/`.temp` 永不清理、也不计入占用（磁盘实际超上限却不触发 LRU）。现在**先无条件删所有非正在下载的残留**，再按 LRU 压到 `youtube_cache_mb` 上限。`g_downloading` 保护正在写的。
 - **播放不落盘**：未缓存的歌由 `PcmProcess::start` 流式喂 ffmpeg（`-f bestaudio/best -o -`），不写缓存——所以跳过缓存不影响播放，只省空间。
 - 实测：清理前缓存 575MB（含 157MB 原声集 + 87MB `.part` 残留），清理后 34.2MB 全是 ≤6 分钟短歌。
@@ -165,5 +166,5 @@ scripts\fonts\                     Barlow（g_font_times 数字 fallback）
 - **wheel 电台级**：每电台 = 一个 `Station`（`src/plugin.cpp` 加载循环），wheel 上一电台一格。曲库 = 该电台所有来源合并（`RadioEngine::append_tracks`，多来源去重合并，`yt_start` 回调改用它，避免后一个来源覆盖前一个）。
 - **外部工具**：`package/radio-tool/server.js`（Deno 后端，代理 B站 API + 读/写 radios.json + 封面上传）+ `index.html`（前端）+ `radio-tool.cmd`（双击启动，开 `127.0.0.1:8787`）。纯 HTML 直连 B站被 CORS 拦，后端带 `cookies.txt` 的 SESSDATA。**来源展开**：`/api/source/songs` 把来源列成歌曲（B站收藏夹翻页全列/单视频走 API，网易云等走 `yt-dlp --flat-playlist` 兜底），前端每来源"歌单"按钮展开显示标题+时长，>360s 标注"将被跳过"。
 - **生效时机**：`radios.json` 存在时，运行期改 `youtube.txt` 不热载（`reload_youtube_txt` 直接返回）——按"先外部设定、再进游戏"逻辑，改 `radios.json` 需完全重启。
-- **阶段1 存储不生效**：`shuffle` / `allow_long` / `cover` 写入 radios.json 但 wheel 播放仍全局设置 + 全局 6 分钟过滤。阶段2 再做 per-radio 生效。
+- **阶段1 存储不生效**：`shuffle` / `cover` 写入 radios.json 但 wheel 播放仍全局设置。`allow_long` 已生效（豁免 6 分钟过滤 + 长视频流式）。阶段2 再做 per-radio shuffle/封面。
 - **json 布尔注意**：`json_lite` 的 `n()` 只读 `Kind::Num`，布尔（`Kind::Bool`）要按 kind 判断（`radios.cpp` 的 `bool_of`），否则 `true` 读成 0。

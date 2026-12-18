@@ -38,6 +38,22 @@ bool g_prune=false, g_deferred_prune=false;
 std::map<std::string,int> g_pinned;
 std::deque<std::string> g_queue;              // songs waiting to be cached
 std::string g_downloading;                    // the song being cached right now
+std::map<std::string,double> g_dur;           // id -> seconds, for the long-song (stream) decision
+// CN edition: a song longer than kLongSongSec streams (yt-dlp -> ffmpeg, nothing cached, nothing to
+// delete) instead of downloading whole. The length is known once the source is listed (or added as a
+// single song), so the cache / preload can skip those too.
+void note_duration(const std::string& id, double d)
+{
+    if (id.empty() || d <= 0) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_dur[id] = d;
+}
+bool is_long_song(const std::string& id)
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto it = g_dur.find(id);
+    return it != g_dur.end() && it->second > kLongSongSec;
+}
 // Preload: when a YouTube source starts playing, save many of its upcoming songs (a song count or
 // a size, never more than the cache holds), then return to the usual few songs ahead. Songs
 // already saved count. Runs once per source until the source or the preload settings change.
@@ -436,7 +452,7 @@ YtTrack track_from(const Json& j)
     return t;
 }
 
-std::vector<YtTrack> list(const std::string& url, std::string* name = nullptr, bool full = false)
+std::vector<YtTrack> list(const std::string& url, std::string* name = nullptr, bool full = false, bool allow_long = false)
 {
     std::vector<YtTrack> out;
     std::string json;
@@ -468,12 +484,12 @@ std::vector<YtTrack> list(const std::string& url, std::string* name = nullptr, b
     // CN edition: only a few-minute clip is a song. Drop bilibili videos that are a whole OST,
     // playlist, livestream or long mix - they'd fill the cache with one file. The length needs a
     // per-video view API call, so leave unknown ones (API failed) in rather than drop something the
-    // user wants. multi-P entries use the page they are on.
-    static const double kMaxSongSec = 360;   // 6 minutes: a "song", not a mix/OST/livestream
+    // user wants. multi-P entries use the page they are on. A radio with allow_long keeps them (they
+    // then stream instead of filling the cache), but still records their length so they stream.
     for (auto it = out.begin(); it != out.end(); ) {
         if (it->id.rfind("BV",0) == 0 && it->duration <= 0) {
             const double d = bili_duration(it->id);
-            if (d > kMaxSongSec) {
+            if (!allow_long && d > kLongSongSec) {
                 L("youtube: skipping %s (%s, %.0f s): not a song", it->id.c_str(), it->title.c_str(), d);
                 it = out.erase(it);
                 continue;
@@ -482,11 +498,13 @@ std::vector<YtTrack> list(const std::string& url, std::string* name = nullptr, b
         }
         ++it;
     }
+    // CN edition: remember each length, so the cache / preload skip the long ones (they stream).
+    for (const auto& t : out) note_duration(t.id, t.duration);
     if (untitled && !full && !g_quit) {
         L("youtube: SoundCloud only gave track numbers for %s; reading each song's name (takes a while for a big set)",
           url.c_str());
         std::string full_name;
-        auto named = list(url, &full_name, true);
+        auto named = list(url, &full_name, true, allow_long);
         if (!named.empty()) {
             if (name && !full_name.empty()) *name = full_name;
             return named;
@@ -599,7 +617,7 @@ std::string next_preload()
             gen = g_pre.gen;
         }
         std::wstring have;
-        bool skip = id.empty() || plex_track(id);
+        bool skip = id.empty() || plex_track(id) || is_long_song(id);
         {
             std::lock_guard<std::mutex> lk(g_mu);
             skip = skip || g_pre.failed.count(id);
@@ -654,6 +672,8 @@ void cacher()
         struct Done { ~Done() { std::lock_guard<std::mutex> lk(g_mu); g_downloading.clear(); } } done;
         std::wstring have;
         if (yt_cached(id, have)) continue;
+        // CN edition: a long song streams when played; it never belongs in the cache.
+        if (is_long_song(id)) continue;
         std::string out;
         DWORD code = 1;
         const auto t0 = GetTickCount64();
@@ -700,7 +720,8 @@ std::string single_video_id(const std::string& url)
     return id;
 }
 
-void setup(std::vector<std::string> urls, std::function<void(int, std::vector<YtTrack>)> on_list)
+void setup(std::vector<std::string> urls, std::vector<bool> allow_long,
+           std::function<void(int, std::vector<YtTrack>)> on_list)
 {
     auto activate_tools=[] {
         if (!ensure_tools()) return false;
@@ -714,7 +735,8 @@ void setup(std::vector<std::string> urls, std::function<void(int, std::vector<Yt
     } else {
         for (size_t i = 0; i < urls.size() && !g_quit; ++i) {
             L("youtube: reading %s", urls[i].c_str());
-            auto tracks = list(urls[i]);
+            const bool allow = i < allow_long.size() && allow_long[i];
+            auto tracks = list(urls[i], nullptr, false, allow);
             L("youtube: %zu song(s) in %s", tracks.size(), urls[i].c_str());
             on_list((int)i, std::move(tracks));
         }
@@ -787,7 +809,8 @@ void yt_preload(const std::string& source,const std::vector<std::string>& all)
     std::vector<std::string> upcoming;   // YouTube songs only: Plex keeps its own cache
     upcoming.reserve(all.size());
     for (const auto& id : all)
-        if (!id.empty() && !plex_track(id)) upcoming.push_back(id);
+        // CN edition: long songs stream; don't waste a preload download on them.
+        if (!id.empty() && !plex_track(id) && !is_long_song(id)) upcoming.push_back(id);
     std::lock_guard<std::mutex> lk(g_mu);
     if (source==g_pre.source) {
         if (g_pre.done) return;           // finished for this source: the usual few songs ahead
@@ -816,7 +839,14 @@ void yt_pin_cache(const std::string& id,bool pin)
     }
 }
 
-void yt_start(LogFn log, const YtConfig& cfg, std::vector<std::string> urls,
+// CN edition: a song added outside the source list (radio.songs) records its length here, so the
+// cache / preload skip it when it is long (it streams instead).
+void yt_note_duration(const std::string& id,double seconds)
+{
+    note_duration(id,seconds);
+}
+
+void yt_start(LogFn log, const YtConfig& cfg, std::vector<std::string> urls, std::vector<bool> allow_long,
               std::function<void(int, std::vector<YtTrack>)> on_list)
 {
     g_log = log;
@@ -829,7 +859,7 @@ void yt_start(LogFn log, const YtConfig& cfg, std::vector<std::string> urls,
     CreateDirectoryW(g_cache.c_str(), nullptr);
     g_quit = false;
     g_started = true;
-    g_setup = std::thread(setup, std::move(urls), std::move(on_list));
+    g_setup = std::thread(setup, std::move(urls), std::move(allow_long), std::move(on_list));
 }
 
 bool yt_started() { return g_started; }
@@ -911,10 +941,15 @@ void yt_prefetch(const std::vector<std::string>& ids)
         if (plex_track(id)) plex.push_back(id);
     if (!plex.empty()) { plex_prefetch(plex); if (plex.size() == ids.size()) return; }
     if (!g_ready) return;
+    // CN edition: long songs stream; drop them here so they never queue for a whole-file download.
+    std::vector<std::string> short_ids;
+    short_ids.reserve(ids.size());
+    for (const auto& id : ids)
+        if (!id.empty() && !is_long_song(id)) short_ids.push_back(id);
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_cache_mb || g_quit) return;
-    for (const auto& id : ids)
-        if (!id.empty() && !plex_track(id) && std::find(g_queue.begin(), g_queue.end(), id) == g_queue.end()) g_queue.push_back(id);
+    for (const auto& id : short_ids)
+        if (!plex_track(id) && std::find(g_queue.begin(), g_queue.end(), id) == g_queue.end()) g_queue.push_back(id);
     while (g_queue.size() > 4) g_queue.pop_front();
     g_cv.notify_all();
 }

@@ -221,8 +221,12 @@ struct YtSource : Source {
     {
         channels = 2;
         rate = 48000;
-        yt_pin_cache(id,true); // pin before looking up the file, also across seeks
-        if (!background) {
+        // CN edition: a long song streams (yt-dlp -> ffmpeg, no cache file, nothing to delete), and the
+        // cache / preload skip it. Note the length so those paths see it too.
+        yt_note_duration(id, duration);
+        const bool stream = duration > kLongSongSec;
+        if (!stream) yt_pin_cache(id,true); // pin before looking up the file, also across seeks
+        if (!background && !stream) {
             std::wstring path;
             if (yt_cached(id,path)) { input=narrow(path); is_page=false; }
             else if (yt_downloading(id)) await=true;
