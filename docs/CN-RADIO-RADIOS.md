@@ -19,6 +19,9 @@
       "allow_long": false,
       "sources": [
         { "name": "音乐", "url": "https://www.bilibili.com/medialist/detail/ml3653523891" }
+      ],
+      "songs": [
+        { "id": "BV1oy4y1Y7Yk", "title": "赛博朋克2077主题曲 REMIX", "duration": 192 }
       ]
     }
   ]
@@ -30,6 +33,9 @@
 - `shuffle`：该电台随机/顺序。阶段1 存储，阶段2 生效。
 - `allow_long`：true = 该电台**豁免 6 分钟限制**。阶段1 存储，阶段2 生效。
 - `sources[]`：来源列表（B站收藏夹 / UP主 / 歌单 / BV号、网易云歌单 / 专辑 / 歌手）。
+  整来源在游戏内解析成歌曲后并入该电台曲库。
+- `songs[]`：**单曲列表**（工具里逐首加的，`{id,title,duration}`，BV 号 / 歌曲 id）。
+  无需 URL 解析，引擎启动时直接构建曲目并入该电台曲库。一个电台可只有 `songs`、只有 `sources`、或两者都有。
 
 **迁移**：没有 `radios.json` 时，用现有 `youtube.txt` 作为**默认电台** `bilibili` 的来源
 （自动兼容，不丢配置）。工具第一次保存时会生成 `radios.json`。
@@ -48,14 +54,18 @@
 **启动**：双击仓库根 `radio-tool.cmd` → 起本地 Deno 服务（`127.0.0.1:8787`，复用
 `tools\deno.exe`）→ 自动开浏览器。纯 HTML 直连 B站会被 CORS 拦，Deno 后端代理。
 
-- 左侧：电台列表；"添加"/删除电台。
-- 中间：电台名、封面上传（预览）、随机播放开关、时长豁免开关（后两个阶段2生效）。
-- 右侧：来源区——输入 BV 号 / 链接添加；**从"现有来源"点击/拖入**（读取当前 `youtube.txt`）；
-  按 B站收藏夹 `media_id` 拉取在线列表逐首加入。**每个来源点"歌单"展开列出里面的歌曲**（标题 + 时长，>6 分钟标注"将被跳过"）。
+- 左侧：电台列表（显示"来源数 · 歌曲数 · 播放模式"）；"+ 添加" / 删除电台；**也是拖放目标**。
+- 中间：电台名、封面上传（空 = 预览全局 `logo.png`）、随机 / 时长豁免开关（阶段2生效）；
+  **来源区**（每个来源可"歌单"展开列歌曲、"删"）+ **歌曲区**（逐首管理，每首"删"）。
+- 右侧：**曲库浏览器**——"列出我的收藏夹"直接列出**你所有 B站收藏夹的名字**（不用手输
+  `media_id`），点"看歌曲"把该夹的歌列到独立列表，每首"+"加为本电台歌曲，或"整夹加为来源"；
+  也可输 BV 号 / 链接"解析"成单曲加入。
+- **拖放**：把右侧歌曲 / 收藏夹直接拖到左侧某个电台名上，即加入该电台（歌曲或来源）。
 - 底部："保存 radios.json"（写 UTF-8 到数据目录；中文正确）。保存后需重启游戏生效。
 
 后端 API（`package/radio-tool/server.js`）：`/api/radios`（读/写）、`/api/sources`（现有来源）、
-`/api/bili/view`、`/api/bili/fav`、`/api/source/songs`（来源展开成歌曲列表，B站 API 优先、yt-dlp flat 兜底）、
+`/api/bili/view`、`/api/bili/folders`（**列出当前用户收藏夹**，用 cookies.txt 的完整 B站 cookie）、
+`/api/bili/fav`、`/api/source/songs`（来源展开成歌曲列表，B站 API 优先、yt-dlp flat 兜底）、
 `/api/cover`（上传/预览封面）。带 `cookies.txt` 的 SESSDATA（私密收藏夹 / 高音质）。
 
 ## 4. 文件
